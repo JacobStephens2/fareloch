@@ -236,6 +236,15 @@ it('logs and reads Food, Recipe and manual meals with existing precedence, round
   expect(await meals(date, otherToken)).toEqual([other]);
 });
 
+it.each([
+  { recipeId: '020', expected: { recipe_id: 20, recipe_name: 'Oat bake', calories: 53.5 } },
+  { recipeId: '0x14', expected: { recipe_id: 20, recipe_name: 'Oat bake', calories: 47.4 } },
+  { recipeId: '0x15', expected: { recipe_id: null, recipe_name: null, calories: 47.4 } },
+  { recipeId: 0, expected: { recipe_id: null, recipe_name: null, calories: 47.4 } },
+])('preserves raw lookup and numeric link fallback for Recipe identity $recipeId', async ({ recipeId, expected }) => {
+  expect(await log({ date, mealType: 'lunch', recipeId, calories: 47.44 })).toMatchObject(expected);
+});
+
 it('returns a stored meal Recipe only when that Recipe belongs to the caller', async () => {
   getDb().prepare(`
     INSERT INTO meal_logs (user_id, date, meal_type, recipe_id, servings, calories, carbs_g, protein_g, fat_g, note)

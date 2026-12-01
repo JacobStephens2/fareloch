@@ -107,27 +107,40 @@ it.each([{}, { name: '' }, { name: null }, { name: 0 }])('keeps missing-name val
 });
 
 it.each([
+  { method: 'GET', path: '' },
+  { method: 'GET', path: '/20' },
   { method: 'POST', path: '' },
   { method: 'PUT', path: '/20' },
   { method: 'POST', path: '/20/copy' },
+  { method: 'DELETE', path: '/20' },
 ])('requires authentication for $method $path', async ({ method, path }) => {
   const before = storedRecipes(getDb());
-  expect(await request(method, path, { name: 'Forbidden' }, null))
+  const body = method === 'GET' ? undefined : { name: 'Forbidden' };
+  expect(await request(method, path, body, null))
     .toEqual({ status: 401, body: { error: 'Not authenticated' } });
-  expect(await request(method, path, { name: 'Forbidden' }, 'invalid-token'))
+  expect(await request(method, path, body, 'invalid-token'))
     .toEqual({ status: 401, body: { error: 'Invalid or expired token' } });
   expect(storedRecipes(getDb())).toEqual(before);
 });
 
 it.each([
+  { method: 'GET', suffix: '' },
   { method: 'PUT', suffix: '' },
   { method: 'POST', suffix: '/copy' },
+  { method: 'DELETE', suffix: '' },
 ])('maps missing and other-user identities to not found for $method', async ({ method, suffix }) => {
   const before = storedRecipes(getDb());
   const otherToken = signToken({ userId: 2, email: 'other@example.com', firstName: 'Other' });
   for (const [id, auth] of [['20', otherToken], ['999999', token], ['20suffix', token]]) {
-    expect(await request(method, `/${id}${suffix}`, { name: 'Forbidden', ingredients: [] }, auth))
+    const body = method === 'GET' ? undefined : { name: 'Forbidden', ingredients: [] };
+    expect(await request(method, `/${id}${suffix}`, body, auth))
       .toEqual({ status: 404, body: { error: 'Recipe not found' } });
   }
   expect(storedRecipes(getDb())).toEqual(before);
+});
+
+it('deletes an owned Recipe and cascades its ingredient occurrences', async () => {
+  expect(await request('DELETE', '/020')).toEqual({ status: 200, body: { success: true } });
+  expect(await request('GET', '/20')).toEqual({ status: 404, body: { error: 'Recipe not found' } });
+  expect(storedRecipes(getDb())).toEqual({ recipes: [], ingredients: [] });
 });

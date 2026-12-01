@@ -1,0 +1,216 @@
+import type Database from 'better-sqlite3';
+import { acceptedFoodId, foodVisibleToCaller } from './food-owner.js';
+import { recipePerServing, roundMacros, type MacroRow, type Macros, type RecipeRow } from './nutrition.js';
+
+type RecipeId = string | number | bigint;
+
+interface RecipeInput {
+  name?: string | null;
+  totalServings?: number | null;
+  servingUnit?: string | null;
+  manualCalories?: number | null;
+  manualCarbsG?: number | null;
+  manualProteinG?: number | null;
+  manualFatG?: number | null;
+  ingredients?: unknown;
+}
+
+interface RecipeValues extends RecipeRow {
+  user_id: number;
+  name: string;
+  total_servings: number;
+  serving_unit: string;
+}
+
+interface StoredRecipe extends RecipeValues {
+  id: number;
+  created_at: string | null;
+}
+
+interface IngredientValues {
+  food_id: number;
+  servings: number;
+  qty: number | null;
+  unit_label: string | null;
+}
+
+interface EditorIngredient extends IngredientValues {
+  id: number;
+  name: string;
+  brand: string | null;
+  serving_size: number;
+  serving_unit: string;
+  calories: number;
+  carbs_g: number;
+  protein_g: number;
+  fat_g: number;
+  measures: string | null;
+}
+
+const visibleRecipeIngredients = `
+  FROM recipe_ingredients ri
+  JOIN foods f ON ri.food_id = f.id AND ${foodVisibleToCaller('f')}
+  WHERE ri.recipe_id = ?
+`;
+
+function findOwnedRecipe(db: Database.Database, userId: number, id: RecipeId) {
+  return db.prepare<[RecipeId, number], StoredRecipe>('SELECT * FROM recipes WHERE id = ? AND user_id = ?').get(id, userId);
+}
+
+function perServingNutrition(db: Database.Database, userId: number, recipe: StoredRecipe) {
+  const rows = recipe.manual_calories != null ? [] : db.prepare<[number, number], MacroRow & { servings: number }>(`
+    SELECT ri.servings, f.calories, f.carbs_g, f.protein_g, f.fat_g
+    ${visibleRecipeIngredients}
+  `).all(userId, recipe.id);
+  const ingredients = rows.map(({ servings, ...food }) => ({ food, servings }));
+  return {
+    ingredientCount: ingredients.length,
+    perServing: recipePerServing(recipe, ingredients),
+  };
+}
+
+export function listRecipes(db: Database.Database, userId: number) {
+  const recipes = db.prepare<[number], StoredRecipe>('SELECT * FROM recipes WHERE user_id = ? ORDER BY name').all(userId);
+  return recipes.map(recipe => {
+    const { ingredientCount, perServing } = perServingNutrition(db, userId, recipe);
+    return { ...recipe, ingredientCount, perServing: roundMacros(perServing, 'display') };
+  });
+}
+
+export function getRecipeDetail(db: Database.Database, userId: number, id: RecipeId) {
+  const recipe = findOwnedRecipe(db, userId, id);
+  if (!recipe) return null;
+
+  const ingredients = db.prepare<[number, number], EditorIngredient>(`
+    SELECT ri.id, ri.servings, ri.food_id, ri.qty, ri.unit_label,
+           f.name, f.brand, f.serving_size, f.serving_unit,
+           f.calories, f.carbs_g, f.protein_g, f.fat_g, f.measures
+    ${visibleRecipeIngredients}
+  `).all(userId, recipe.id);
+  return { recipe, ingredients };
+}
+
+export function recipeIdForMealLink(db: Database.Database, userId: number, recipeId: RecipeId | null | undefined): number | null {
+  if (recipeId == null || recipeId === '') return null;
+  const id = Number(recipeId);
+  const recipe = db.prepare<[number, number], { owned: number }>(
+    'SELECT user_id = ? AS owned FROM recipes WHERE id = ?',
+  ).get(userId, id);
+  // Clear foreign links and leave missing identities for the foreign key to reject.
+  return !recipe || recipe.owned ? id : null;
+}
+
+export function resolveRecipeForMeal(
+  db: Database.Database,
+  userId: number,
+  recipeId: RecipeId | null | undefined,
+): { recipeId: number | null; perServing: Macros | null } {
+  if (!recipeId) return { recipeId: null, perServing: null };
+
+  // Look up the supplied value as-is before the numeric link fallback.
+  const recipe = findOwnedRecipe(db, userId, recipeId);
+  if (recipe) {
+    const { perServing } = perServingNutrition(db, userId, recipe);
+    return { recipeId: Number(recipeId), perServing };
+  }
+  return { recipeId: recipeIdForMealLink(db, userId, recipeId), perServing: null };
+}
+
+function insertRecipe(db: Database.Database, recipe: RecipeValues) {
+  return db.prepare(`
+    INSERT INTO recipes (user_id, name, total_servings, serving_unit,
+                         manual_calories, manual_carbs_g, manual_protein_g, manual_fat_g)
+    VALUES (@user_id, @name, @total_servings, @serving_unit,
+            @manual_calories, @manual_carbs_g, @manual_protein_g, @manual_fat_g)
+  `).run(recipe).lastInsertRowid;
+}
+
+function ingredientValues(db: Database.Database, userId: number, ingredients: unknown): IngredientValues[] {
+  if (!Array.isArray(ingredients)) return [];
+  const values: IngredientValues[] = [];
+  for (const ingredient of ingredients) {
+    // Another caller's food is not linkable; a missing id still reaches the foreign key.
+    const foodId = acceptedFoodId(db, ingredient.foodId, userId);
+    if (foodId == null) continue;
+    values.push({
+      food_id: foodId,
+      servings: ingredient.servings || 1,
+      qty: ingredient.qty ?? null,
+      unit_label: ingredient.unitLabel ?? null,
+    });
+  }
+  return values;
+}
+
+function insertIngredients(db: Database.Database, recipeId: number | bigint, ingredients: IngredientValues[]) {
+  const insert = db.prepare(`
+    INSERT INTO recipe_ingredients (recipe_id, food_id, servings, qty, unit_label)
+    VALUES (?, ?, ?, ?, ?)
+  `);
+  for (const ingredient of ingredients) {
+    insert.run(recipeId, ingredient.food_id, ingredient.servings, ingredient.qty, ingredient.unit_label);
+  }
+}
+
+export function createRecipe(db: Database.Database, userId: number, input: RecipeInput & { name: string }) {
+  return db.transaction(() => {
+    const totalServings = input.totalServings || 1;
+    const id = insertRecipe(db, {
+      user_id: userId,
+      name: input.name,
+      total_servings: totalServings,
+      serving_unit: input.servingUnit || 'serving',
+      manual_calories: input.manualCalories ?? null,
+      manual_carbs_g: input.manualCarbsG ?? null,
+      manual_protein_g: input.manualProteinG ?? null,
+      manual_fat_g: input.manualFatG ?? null,
+    });
+    insertIngredients(db, id, ingredientValues(db, userId, input.ingredients));
+    return { id, name: input.name, totalServings };
+  })();
+}
+
+export function updateRecipe(db: Database.Database, userId: number, recipeId: RecipeId, input: RecipeInput) {
+  return db.transaction(() => {
+    const recipe = findOwnedRecipe(db, userId, recipeId);
+    if (!recipe) return { saved: false };
+
+    db.prepare(`
+      UPDATE recipes SET
+        name = COALESCE(?, name),
+        total_servings = COALESCE(?, total_servings),
+        serving_unit = COALESCE(?, serving_unit),
+        manual_calories = ?, manual_carbs_g = ?, manual_protein_g = ?, manual_fat_g = ?
+      WHERE id = ?
+    `).run(
+      input.name, input.totalServings, input.servingUnit,
+      input.manualCalories ?? null, input.manualCarbsG ?? null,
+      input.manualProteinG ?? null, input.manualFatG ?? null, recipeId,
+    );
+
+    if (Array.isArray(input.ingredients)) {
+      db.prepare('DELETE FROM recipe_ingredients WHERE recipe_id = ?').run(recipeId);
+      insertIngredients(db, recipe.id, ingredientValues(db, userId, input.ingredients));
+    }
+    return { saved: true };
+  })();
+}
+
+export function copyRecipe(db: Database.Database, userId: number, recipeId: RecipeId) {
+  return db.transaction(() => {
+    const recipe = findOwnedRecipe(db, userId, recipeId);
+    if (!recipe) return null;
+
+    const id = insertRecipe(db, { ...recipe, name: recipe.name + ' (Copy)' });
+    const ingredients = db.prepare<[number], IngredientValues>('SELECT * FROM recipe_ingredients WHERE recipe_id = ?').all(recipe.id)
+      .filter(ingredient => acceptedFoodId(db, ingredient.food_id, userId) != null);
+    // Stored values bypass create/update defaults, including legacy zero servings.
+    // A copied recipe does not keep a link to another caller's food.
+    insertIngredients(db, id, ingredients);
+    return { id };
+  })();
+}
+
+export function deleteRecipe(db: Database.Database, userId: number, id: RecipeId): boolean {
+  return db.prepare('DELETE FROM recipes WHERE id = ? AND user_id = ?').run(id, userId).changes > 0;
+}

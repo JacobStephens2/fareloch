@@ -1,54 +1,24 @@
 import { Router, Request, Response } from 'express';
 import { getDb } from '../db.js';
-import { foodVisibleToCaller } from '../food-owner.js';
 import { requireAuth } from '../middleware/auth.js';
-import { recipePerServing, roundMacros } from '../nutrition.js';
-import { recipeIngredientRows } from '../recipe-ingredients.js';
-import { createRecipe, updateRecipe, copyRecipe } from '../recipe-mutations.js';
+import { listRecipes, getRecipeDetail, createRecipe, updateRecipe, copyRecipe, deleteRecipe } from '../signed-in-recipe.js';
 
 const router = Router();
 
 // Get all recipes for user
 router.get('/', requireAuth, (req: Request, res: Response) => {
-  const db = getDb();
-  const recipes = db.prepare('SELECT * FROM recipes WHERE user_id = ? ORDER BY name').all(req.user!.userId) as any[];
-
-  // Attach computed nutrition for each recipe
-  const withNutrition = recipes.map((r) => {
-    const ingredients = recipeIngredientRows(db, r, req.user!.userId);
-
-    return {
-      ...r,
-      ingredientCount: ingredients.length,
-      perServing: roundMacros(
-        recipePerServing(r, ingredients),
-        'display',
-      ),
-    };
-  });
-
-  res.json({ recipes: withNutrition });
+  res.json({ recipes: listRecipes(getDb(), req.user!.userId) });
 });
 
 // Get single recipe with ingredients
-router.get('/:id', requireAuth, (req: Request, res: Response) => {
-  const db = getDb();
-  const recipe = db.prepare('SELECT * FROM recipes WHERE id = ? AND user_id = ?').get(req.params.id, req.user!.userId) as any;
-  if (!recipe) {
+router.get('/:id', requireAuth, (req: Request<{ id: string }>, res: Response) => {
+  const detail = getRecipeDetail(getDb(), req.user!.userId, req.params.id);
+  if (!detail) {
     res.status(404).json({ error: 'Recipe not found' });
     return;
   }
 
-  const ingredients = db.prepare(`
-    SELECT ri.id, ri.servings, ri.food_id, ri.qty, ri.unit_label,
-           f.name, f.brand, f.serving_size, f.serving_unit,
-           f.calories, f.carbs_g, f.protein_g, f.fat_g, f.measures
-    FROM recipe_ingredients ri
-    JOIN foods f ON ri.food_id = f.id AND ${foodVisibleToCaller('f')}
-    WHERE ri.recipe_id = ?
-  `).all(req.user!.userId, recipe.id);
-
-  res.json({ recipe, ingredients });
+  res.json(detail);
 });
 
 // Create recipe
@@ -104,10 +74,8 @@ router.post('/:id/copy', requireAuth, (req: Request<{ id: string }>, res: Respon
 });
 
 // Delete recipe
-router.delete('/:id', requireAuth, (req: Request, res: Response) => {
-  const db = getDb();
-  const result = db.prepare('DELETE FROM recipes WHERE id = ? AND user_id = ?').run(req.params.id, req.user!.userId);
-  if (result.changes === 0) {
+router.delete('/:id', requireAuth, (req: Request<{ id: string }>, res: Response) => {
+  if (!deleteRecipe(getDb(), req.user!.userId, req.params.id)) {
     res.status(404).json({ error: 'Recipe not found' });
     return;
   }

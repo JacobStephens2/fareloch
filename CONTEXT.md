@@ -8,6 +8,7 @@ Terms used across the server, guest mode and the views. The Nutrition module (`s
 - **Per-serving nutrition**: a recipe's Macros divided by its total servings; from Manual macros when set, otherwise from its ingredients. A total servings of 0 or blank counts as 1.
 - **Manual macros**: whole-recipe Macros entered by hand, overriding the ingredient sum. Blank manual grams count as 0.
 - **Recipe mutation**: one caller-owned creation, update, duplication or deletion of Recipe metadata and ingredient occurrences that commits completely or leaves stored data unchanged.
+- **Signed-in Recipe**: caller-owned stored Recipe metadata and ingredient occurrences, with operations for list and detail, Recipe mutations, and Recipe lookup for the Signed-in Meal log.
 - **Guest Recipe storage**: the authoritative device-local Recipe metadata, ingredient occurrences and identity allocation committed together as one record.
 - **Unit scale**: how many default servings one household measure is (measure gram weight / food serving size).
 - **Stored rounding / Display rounding**: 0.1 for every field (what `meal_logs` holds) / whole kcal and 0.1 g (what recipe `perServing` and the modals show).
