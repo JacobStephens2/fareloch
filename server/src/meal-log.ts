@@ -1,7 +1,7 @@
 import type Database from 'better-sqlite3';
 import { acceptedFoodId, foodVisibleToCaller } from './food-owner.js';
-import { macrosOf, recipePerServing, roundMacros, scaleMacros, type MacroRow, type Macros, type RecipeRow } from './nutrition.js';
-import { recipeIngredientRows } from './recipe-ingredients.js';
+import { macrosOf, roundMacros, scaleMacros, type MacroRow, type Macros } from './nutrition.js';
+import { recipeIdForMealLink, resolveRecipeForMeal } from './signed-in-recipe.js';
 
 type MealMacrosInput = { [Field in keyof Macros]?: Macros[Field] | null };
 
@@ -12,7 +12,7 @@ interface MealEntryInput extends MealMacrosInput {
 
 interface MealLogInput extends MealEntryInput {
   foodId?: number | null;
-  recipeId?: number | null;
+  recipeId?: string | number | null;
   servings?: number | null;
   note?: string | null;
   unitLabel?: string | null;
@@ -69,24 +69,6 @@ type MealCsvRow = Pick<JoinedMeal,
 >;
 
 type MealId = string | number | bigint;
-
-// The recipe id a meal may store. Another caller's recipe is not linkable, so
-// this returns null. A missing id is returned as given; the foreign key still
-// rejects it. Recipes have no unowned rows.
-function acceptedRecipeId(
-  db: Database.Database,
-  recipeId: unknown,
-  userId: number,
-): number | null {
-  if (recipeId == null || recipeId === '') return null;
-  const id = Number(recipeId);
-  const owned = db.prepare(
-    'SELECT id FROM recipes WHERE id = ? AND user_id = ?',
-  ).get(id, userId);
-  if (owned) return id;
-  const exists = db.prepare('SELECT id FROM recipes WHERE id = ?').get(id);
-  return exists ? null : id;
-}
 
 const mealInsertColumns = [
   'user_id', 'date', 'meal_type', 'food_id', 'recipe_id', 'servings', 'calories', 'carbs_g', 'protein_g', 'fat_g', 'note',
@@ -192,19 +174,8 @@ export function logMeal(db: Database.Database, userId: number, input: MealLogInp
         linkedFoodId = acceptedFoodId(db, foodId, userId);
       }
     }
-    // Macros and the stored recipe id come from a recipe the caller owns.
-    let linkedRecipeId: number | null = null;
-    if (recipeId) {
-      const recipe = db.prepare<[number, number], RecipeRow & { id: number }>(
-        'SELECT * FROM recipes WHERE id = ? AND user_id = ?',
-      ).get(recipeId, userId);
-      if (recipe) {
-        macros = scaleMacros(recipePerServing(recipe, recipeIngredientRows(db, recipe, userId)), finalServings);
-        linkedRecipeId = Number(recipeId);
-      } else {
-        linkedRecipeId = acceptedRecipeId(db, recipeId, userId);
-      }
-    }
+    const recipe = resolveRecipeForMeal(db, userId, recipeId);
+    if (recipe.perServing) macros = scaleMacros(recipe.perServing, finalServings);
 
     const insert = prepareMealInsert(db, mealInsertColumnsWithUnit);
     const id = insert({
@@ -212,7 +183,7 @@ export function logMeal(db: Database.Database, userId: number, input: MealLogInp
       date,
       meal_type: mealType,
       food_id: linkedFoodId,
-      recipe_id: linkedRecipeId,
+      recipe_id: recipe.recipeId,
       servings: finalServings,
       ...macroColumns(roundMacros(macros, 'stored')),
       note: note || null,
@@ -283,7 +254,7 @@ export function copyMeals(db: Database.Database, userId: number, fromDate: strin
       insert({
         ...meal,
         food_id: acceptedFoodId(db, meal.food_id, userId),
-        recipe_id: acceptedRecipeId(db, meal.recipe_id, userId),
+        recipe_id: recipeIdForMealLink(db, userId, meal.recipe_id),
         user_id: userId,
         date: toDate,
       });

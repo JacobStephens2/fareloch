@@ -1,7 +1,8 @@
 // @vitest-environment node
 import { afterAll, beforeAll, beforeEach, expect, it } from 'vitest';
 import { getDb, initDb } from './db.js';
-import { createRecipe, updateRecipe, copyRecipe } from './recipe-mutations.js';
+import { logMeal, mealsForDate } from './meal-log.js';
+import { listRecipes, getRecipeDetail, createRecipe, updateRecipe, copyRecipe, deleteRecipe } from './signed-in-recipe.js';
 import { rejectSecondIngredient, storedRecipes } from '../test/recipe-mutation-fixture.js';
 
 beforeAll(() => { initDb(':memory:'); });
@@ -10,6 +11,7 @@ afterAll(() => getDb().close());
 beforeEach(() => {
   getDb().exec(`
     DROP TRIGGER IF EXISTS reject_second_ingredient;
+    DELETE FROM meal_logs;
     DELETE FROM recipe_ingredients;
     DELETE FROM recipes;
     DELETE FROM foods;
@@ -33,6 +35,94 @@ function recipe(id: number | bigint) {
 function ingredients(recipeId: number | bigint) {
   return getDb().prepare('SELECT * FROM recipe_ingredients WHERE recipe_id = ? ORDER BY id').all(recipeId);
 }
+
+function seedLegacyRecipe() {
+  const db = getDb();
+  db.pragma('foreign_keys = OFF');
+  try {
+    db.exec(`
+      UPDATE foods SET brand = 'Mill', serving_size = 40, serving_unit = 'g',
+        calories = 80.32, carbs_g = 13.24, protein_g = 4.46, fat_g = 1.29, measures = '[{"label":"cup"}]'
+        WHERE id = 10;
+      INSERT INTO foods (id, user_id, name, calories, carbs_g, protein_g, fat_g)
+        VALUES (11, NULL, 'Pantry oats', 20.3, 2.04, 1.17, 0.49),
+               (12, 2, 'Other oats', 999, 100, 100, 100);
+      INSERT INTO recipes (id, user_id, name, total_servings)
+        VALUES (21, 2, 'Foreign', 1), (22, 1, 'Avena', 3);
+      INSERT INTO recipe_ingredients (id, recipe_id, food_id, servings, qty, unit_label)
+        VALUES (32, 22, 10, 1.5, 60, 'g'), (33, 22, 10, 0.5, NULL, NULL),
+               (34, 22, 11, 1, NULL, NULL), (35, 22, 12, 1, NULL, NULL), (36, 22, 999, 1, NULL, NULL);
+    `);
+  } finally {
+    db.pragma('foreign_keys = ON');
+  }
+}
+
+it('lists caller-owned Recipes by name with visible occurrence counts and Display rounding', () => {
+  seedLegacyRecipe();
+  expect(listRecipes(getDb(), 1)).toEqual([
+    expect.objectContaining({
+      id: 22, name: 'Avena', total_servings: 3, ingredientCount: 3,
+      perServing: { calories: 60, carbsG: 9.5, proteinG: 3.4, fatG: 1 },
+    }),
+    expect.objectContaining({
+      id: 20, name: 'Original', manual_calories: 0, ingredientCount: 0,
+      perServing: { calories: 0, carbsG: 3, proteinG: 2, fatG: 0.8 },
+    }),
+  ]);
+});
+
+it('returns visible editor occurrences even for Recipes with Manual macros', () => {
+  seedLegacyRecipe();
+  const db = getDb();
+  const detail = getRecipeDetail(db, 1, '022');
+  expect(detail?.recipe).toMatchObject({ id: 22, name: 'Avena', user_id: 1 });
+  expect(detail?.ingredients.map(({ id }) => id).sort((a, b) => a - b)).toEqual([32, 33, 34]);
+  expect(detail?.ingredients.find(({ id }) => id === 32)).toEqual({
+    id: 32, servings: 1.5, food_id: 10, qty: 60, unit_label: 'g',
+    name: 'Oats', brand: 'Mill', serving_size: 40, serving_unit: 'g',
+    calories: 80.32, carbs_g: 13.24, protein_g: 4.46, fat_g: 1.29, measures: '[{"label":"cup"}]',
+  });
+  expect(getRecipeDetail(db, 1, 20)?.ingredients.map(({ id }) => id).sort((a, b) => a - b)).toEqual([30, 31]);
+});
+
+it.each(['21', '999999', '0x16'])('returns no detail for a foreign or missing Recipe identity (%s)', id => {
+  seedLegacyRecipe();
+  expect(getRecipeDetail(getDb(), 1, id)).toBeNull();
+});
+
+it('uses the same visible ingredient nutrition for the list and a scaled Meal', () => {
+  seedLegacyRecipe();
+  const db = getDb();
+  expect(listRecipes(db, 1).find(recipe => recipe.id === 22)?.perServing).toEqual({
+    calories: 60, carbsG: 9.5, proteinG: 3.4, fatG: 1,
+  });
+  expect(logMeal(db, 1, {
+    date: '2026-11-23', mealType: 'lunch', recipeId: '022', servings: 2,
+  })).toMatchObject({
+    recipe_id: 22, recipe_name: 'Avena', calories: 120.6, carbs_g: 19, protein_g: 6.7, fat_g: 2,
+  });
+});
+
+it('rejects a missing Recipe link without committing a Meal', () => {
+  const db = getDb();
+  const date = '2026-11-23';
+  const original = logMeal(db, 1, { date, mealType: 'breakfast', calories: 110 });
+  expect(() => logMeal(db, 1, {
+    date, mealType: 'lunch', recipeId: 999999, calories: 220,
+  })).toThrow(expect.objectContaining({ code: 'SQLITE_CONSTRAINT_FOREIGNKEY' }));
+  expect(mealsForDate(db, 1, date)).toEqual([original]);
+});
+
+it('preserves a Recipe and its occurrences when a Meal still links to it', () => {
+  const db = getDb();
+  const detail = getRecipeDetail(db, 1, 20);
+  const date = '2026-11-23';
+  const meal = logMeal(db, 1, { date, mealType: 'lunch', recipeId: 20 });
+  expect(() => deleteRecipe(db, 1, 20)).toThrow(expect.objectContaining({ code: 'SQLITE_CONSTRAINT_FOREIGNKEY' }));
+  expect(getRecipeDetail(db, 1, 20)).toEqual(detail);
+  expect(mealsForDate(db, 1, date)).toEqual([meal]);
+});
 
 it('creates metadata and ingredient occurrences with truthy and nullish defaults', () => {
   const result = createRecipe(getDb(), 1, {
