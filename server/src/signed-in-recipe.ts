@@ -64,7 +64,7 @@ function perServingNutrition(db: Database.Database, userId: number, recipe: Stor
   `).all(userId, recipe.id);
   const ingredients = rows.map(({ servings, ...food }) => ({ food, servings }));
   return {
-    ingredientCount: ingredients.length,
+    nutritionIngredientCount: ingredients.length,
     perServing: recipePerServing(recipe, ingredients),
   };
 }
@@ -72,8 +72,8 @@ function perServingNutrition(db: Database.Database, userId: number, recipe: Stor
 export function listRecipes(db: Database.Database, userId: number) {
   const recipes = db.prepare<[number], StoredRecipe>('SELECT * FROM recipes WHERE user_id = ? ORDER BY name').all(userId);
   return recipes.map(recipe => {
-    const { ingredientCount, perServing } = perServingNutrition(db, userId, recipe);
-    return { ...recipe, ingredientCount, perServing: roundMacros(perServing, 'display') };
+    const { nutritionIngredientCount, perServing } = perServingNutrition(db, userId, recipe);
+    return { ...recipe, ingredientCount: nutritionIngredientCount, perServing: roundMacros(perServing, 'display') };
   });
 }
 

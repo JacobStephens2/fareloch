@@ -12,7 +12,7 @@ interface MealEntryInput extends MealMacrosInput {
 
 interface MealLogInput extends MealEntryInput {
   foodId?: number | null;
-  recipeId?: number | null;
+  recipeId?: string | number | null;
   servings?: number | null;
   note?: string | null;
   unitLabel?: string | null;

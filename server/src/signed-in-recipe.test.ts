@@ -98,7 +98,7 @@ it('uses the same visible ingredient nutrition for the list and a scaled Meal', 
     calories: 60, carbsG: 9.5, proteinG: 3.4, fatG: 1,
   });
   expect(logMeal(db, 1, {
-    date: '2026-11-23', mealType: 'lunch', recipeId: 22, servings: 2,
+    date: '2026-11-23', mealType: 'lunch', recipeId: '022', servings: 2,
   })).toMatchObject({
     recipe_id: 22, recipe_name: 'Avena', calories: 120.6, carbs_g: 19, protein_g: 6.7, fat_g: 2,
   });
