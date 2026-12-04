@@ -1,5 +1,5 @@
 import type Database from 'better-sqlite3';
-import { acceptedFoodId, foodVisibleToCaller } from './food-owner.js';
+import { findVisibleFoodId, foodVisibleToCaller } from './food-owner.js';
 import { recipePerServing, roundMacros, type MacroRow, type Macros, type RecipeRow } from './nutrition.js';
 
 type RecipeId = string | number | bigint;
@@ -129,8 +129,8 @@ function ingredientValues(db: Database.Database, userId: number, ingredients: un
   if (!Array.isArray(ingredients)) return [];
   const values: IngredientValues[] = [];
   for (const ingredient of ingredients) {
-    // Another caller's food is not linkable; a missing id still reaches the foreign key.
-    const foodId = acceptedFoodId(db, ingredient.foodId, userId);
+    if (ingredient.foodId == null || ingredient.foodId === '') continue;
+    const foodId = findVisibleFoodId(db, Number(ingredient.foodId), userId);
     if (foodId == null) continue;
     values.push({
       food_id: foodId,
@@ -202,10 +202,12 @@ export function copyRecipe(db: Database.Database, userId: number, recipeId: Reci
     if (!recipe) return null;
 
     const id = insertRecipe(db, { ...recipe, name: recipe.name + ' (Copy)' });
-    const ingredients = db.prepare<[number], IngredientValues>('SELECT * FROM recipe_ingredients WHERE recipe_id = ?').all(recipe.id)
-      .filter(ingredient => acceptedFoodId(db, ingredient.food_id, userId) != null);
+    const ingredients = db.prepare<[number, number], IngredientValues>(`
+      SELECT ri.food_id, ri.servings, ri.qty, ri.unit_label
+      ${visibleRecipeIngredients}
+      ORDER BY ri.id
+    `).all(userId, recipe.id);
     // Stored values bypass create/update defaults, including legacy zero servings.
-    // A copied recipe does not keep a link to another caller's food.
     insertIngredients(db, id, ingredients);
     return { id };
   })();

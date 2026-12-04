@@ -156,12 +156,13 @@ it('rolls back all creation writes when the second ingredient insert fails', () 
   expect(storedRecipes(getDb())).toEqual(before);
 });
 
-it('updates metadata and replaces ingredient occurrences with create/update defaults', () => {
+it('updates metadata and replaces available ingredient occurrences with create/update defaults', () => {
   expect(updateRecipe(getDb(), 1, '20', {
     name: 'Changed', totalServings: 0, servingUnit: '',
     manualCalories: 0, manualCarbsG: 0, manualProteinG: 0, manualFatG: 0,
     ingredients: [
       { foodId: 10, servings: 0, qty: 0, unitLabel: '' },
+      { foodId: 999, servings: 9 },
       { foodId: 10, servings: 3, qty: null },
     ],
   })).toEqual({ saved: true });
@@ -246,6 +247,17 @@ it('preserves supplied creation metadata, Manual macros and ingredient values', 
   ]);
 });
 
+it('creates a Recipe with its available ingredients when a Food is missing', () => {
+  const db = getDb();
+  const { id } = createRecipe(db, 1, {
+    name: 'Lunch', ingredients: [{ foodId: 999 }, { foodId: 10, servings: 2.5, qty: 100, unitLabel: 'g' }],
+  });
+
+  expect(getRecipeDetail(db, 1, id)?.ingredients).toEqual([
+    expect.objectContaining({ food_id: 10, servings: 2.5, qty: 100, unit_label: 'g' }),
+  ]);
+});
+
 it('duplicates stored metadata and occurrences exactly with fresh identities and legacy zero servings', () => {
   const source = { recipe: recipe(20), ingredients: ingredients(20) };
   const result = copyRecipe(getDb(), 1, '20');
@@ -263,6 +275,19 @@ it('duplicates stored metadata and occurrences exactly with fresh identities and
   expect(new Set(copied.map(row => row.id)).size).toBe(2);
   expect(copied.every(row => row.id !== 30 && row.id !== 31)).toBe(true);
   expect({ recipe: recipe(20), ingredients: ingredients(20) }).toEqual(source);
+});
+
+it('duplicates the available ingredient occurrences of a legacy Recipe', () => {
+  seedLegacyRecipe();
+  const db = getDb();
+  const copy = copyRecipe(db, 1, 22);
+
+  expect(copy).toEqual({ id: expect.any(Number) });
+  expect(getRecipeDetail(db, 1, copy!.id)?.ingredients).toEqual([
+    expect.objectContaining({ food_id: 10, servings: 1.5, qty: 60, unit_label: 'g' }),
+    expect.objectContaining({ food_id: 10, servings: 0.5 }),
+    expect.objectContaining({ food_id: 11, servings: 1 }),
+  ]);
 });
 
 it('rolls back all duplication writes when the second copied ingredient insert fails', () => {

@@ -8,9 +8,13 @@ export function foodVisibleToCaller(alias: 'f' | '' = ''): string {
   return `(${column} = ? OR ${column} IS NULL)`;
 }
 
-// The food id a meal or recipe may store. Another caller's food is not linkable,
-// so this returns null. A missing id is returned as given; the foreign key still
-// rejects it. An unowned food stays linkable.
+export function findVisibleFoodId(db: Database.Database, id: number, userId: number): number | null {
+  return db.prepare<[number, number], { id: number }>(
+    `SELECT id FROM foods WHERE id = ? AND ${foodVisibleToCaller()}`
+  ).get(id, userId)?.id ?? null;
+}
+
+// Meal links leave missing ids for the foreign key to reject.
 export function acceptedFoodId(
   db: Database.Database,
   foodId: unknown,
@@ -18,10 +22,8 @@ export function acceptedFoodId(
 ): number | null {
   if (foodId == null || foodId === '') return null;
   const id = Number(foodId);
-  const visible = db.prepare(
-    `SELECT id FROM foods WHERE id = ? AND ${foodVisibleToCaller()}`
-  ).get(id, userId);
-  if (visible) return id;
+  const visible = findVisibleFoodId(db, id, userId);
+  if (visible != null) return visible;
   const exists = db.prepare('SELECT id FROM foods WHERE id = ?').get(id);
   return exists ? null : id;
 }
