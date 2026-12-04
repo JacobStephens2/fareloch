@@ -86,6 +86,7 @@ export function getRecipeDetail(db: Database.Database, userId: number, id: Recip
            f.name, f.brand, f.serving_size, f.serving_unit,
            f.calories, f.carbs_g, f.protein_g, f.fat_g, f.measures
     ${visibleRecipeIngredients}
+    ORDER BY ri.id
   `).all(userId, recipe.id);
   return { recipe, ingredients };
 }
@@ -129,8 +130,7 @@ function ingredientValues(db: Database.Database, userId: number, ingredients: un
   if (!Array.isArray(ingredients)) return [];
   const values: IngredientValues[] = [];
   for (const ingredient of ingredients) {
-    if (ingredient.foodId == null || ingredient.foodId === '') continue;
-    const foodId = findVisibleFoodId(db, Number(ingredient.foodId), userId);
+    const foodId = findVisibleFoodId(db, ingredient.foodId, userId);
     if (foodId == null) continue;
     values.push({
       food_id: foodId,
@@ -202,13 +202,13 @@ export function copyRecipe(db: Database.Database, userId: number, recipeId: Reci
     if (!recipe) return null;
 
     const id = insertRecipe(db, { ...recipe, name: recipe.name + ' (Copy)' });
-    const ingredients = db.prepare<[number, number], IngredientValues>(`
-      SELECT ri.food_id, ri.servings, ri.qty, ri.unit_label
+    // Copy exact stored values, including legacy zero servings and SQLite integer IDs.
+    db.prepare(`
+      INSERT INTO recipe_ingredients (recipe_id, food_id, servings, qty, unit_label)
+      SELECT ?, ri.food_id, ri.servings, ri.qty, ri.unit_label
       ${visibleRecipeIngredients}
       ORDER BY ri.id
-    `).all(userId, recipe.id);
-    // Stored values bypass create/update defaults, including legacy zero servings.
-    insertIngredients(db, id, ingredients);
+    `).run(id, userId, recipeId);
     return { id };
   })();
 }
