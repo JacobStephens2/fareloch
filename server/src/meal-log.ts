@@ -1,5 +1,5 @@
 import type Database from 'better-sqlite3';
-import { acceptedFoodId, foodVisibleToCaller } from './food-owner.js';
+import { acceptedFoodId, foodVisibleToCaller } from './food-storage.js';
 import { macrosOf, roundMacros, scaleMacros, type MacroRow, type Macros } from './nutrition.js';
 import { recipeIdForMealLink, resolveRecipeForMeal } from './signed-in-recipe.js';
 

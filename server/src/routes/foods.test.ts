@@ -122,7 +122,7 @@ function product(name: string): Response {
 
 const realFetch = globalThis.fetch.bind(globalThis);
 
-function stubUpstream(product: (url: URL, init?: RequestInit) => Response) {
+function stubUpstream(product: (url: URL, init?: RequestInit) => Response | Promise<Response>) {
   vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
     const url = typeof input === 'string' ? input : input instanceof URL ? input.toString() : input.url;
     if (url.startsWith('http://127.0.0.1')) return realFetch(input, init);
@@ -228,6 +228,43 @@ it('does not return another caller food for the same source and source id', asyn
     source: 'usda',
     source_id: '168878',
   });
+});
+
+it('maps custom Food validation, My Foods, partial edits, and deletion to their HTTP contracts', async () => {
+  const email = 'custom-foods@example.com';
+  const ada = addUser(email, 'Ada');
+  const token = tokenFor(ada, email, 'Ada');
+  const otherEmail = 'other-custom-foods@example.com';
+  const otherToken = tokenFor(addUser(otherEmail, 'Grace'), otherEmail, 'Grace');
+
+  async function request(path: string, method = 'GET', body?: unknown, callerToken = token) {
+    const res = await fetch(`http://127.0.0.1:${port}/api/foods${path}`, {
+      method,
+      headers: { Authorization: `Bearer ${callerToken}`, 'Content-Type': 'application/json' },
+      body: JSON.stringify(body),
+    });
+    return { status: res.status, data: await res.json() };
+  }
+
+  expect(await request('', 'POST', { name: '' })).toEqual({ status: 400, data: { error: 'Name is required' } });
+  const created = await request('', 'POST', { name: 'Porridge', brand: 'Mill', calories: 93.125 });
+  expect(created).toMatchObject({ status: 200, data: { food: {
+    id: expect.any(Number), user_id: ada, name: 'Porridge', source: 'manual', calories: 93.125,
+  } } });
+  const food = created.data.food;
+  const path = `/00${food.id}`;
+  const missing = { status: 404, data: { error: 'Food not found' } };
+  expect(await request(path, 'PUT', { name: {} }, otherToken)).toEqual(missing);
+  expect(await request(path, 'DELETE', undefined, otherToken)).toEqual(missing);
+
+  const updated = { ...food, name: '', serving_size: 0 };
+  expect(await request(path, 'PUT', { name: '', servingSize: 0, brand: null })).toEqual({
+    status: 200, data: { food: updated },
+  });
+  expect(await request('/custom')).toEqual({ status: 200, data: { foods: [updated] } });
+  expect(await request(path, 'DELETE')).toEqual({ status: 200, data: { success: true } });
+  expect(await request(path, 'DELETE')).toEqual(missing);
+  expect(await request('/custom')).toEqual({ status: 200, data: { foods: [] } });
 });
 
 it('does not return another caller saved food from the barcode cache', async () => {
@@ -416,6 +453,27 @@ it('preserves the distinct cold Open Food Facts barcode and warm persisted respo
     ...cold.data.food, user_id: null, measures: null, created_at: expect.any(String),
   } } });
   expect(calls).toHaveLength(1);
+});
+
+it('returns the first committed Food to both overlapping barcode lookups for the same owner', async () => {
+  const ada = addUser('overlapping-barcode@example.com', 'Ada');
+  const token = tokenFor(ada, 'overlapping-barcode@example.com', 'Ada');
+  const code = '880000000006';
+  const pending: Array<(response: Response) => void> = [];
+  stubUpstream(() => new Promise<Response>(resolve => pending.push(resolve)));
+
+  const first = getBarcode(code, token);
+  await vi.waitFor(() => expect(pending).toHaveLength(1));
+  const second = getBarcode(code, token);
+  await vi.waitFor(() => expect(pending).toHaveLength(2));
+
+  pending[1](product('First committed Food'));
+  const cold = await second;
+  pending[0](product('Slower candidate'));
+  expect(cold).toMatchObject({ status: 200, data: { food: { name: 'First committed Food' } } });
+  expect(await first).toEqual({ status: 200, data: { food: {
+    ...cold.data.food, user_id: ada, measures: null, created_at: expect.any(String),
+  } } });
 });
 
 it('keeps FatSecret cold array measures and cached string measures with a shared search token', async () => {
