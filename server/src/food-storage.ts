@@ -97,8 +97,9 @@ function insertFood(db: Database.Database, food: FoodInsert) {
                        calories, carbs_g, protein_g, fat_g, fiber_g, sugar_g, source, source_id, measures)
     VALUES (@user_id, @name, @brand, @barcode, @serving_size, @serving_unit,
             @calories, @carbs_g, @protein_g, @fat_g, @fiber_g, @sugar_g, @source, @source_id, @measures)
-  `).run(food);
+  `).safeIntegers().run(food);
   if (result.changes !== 1) throw new Error('Expected one Food row to be inserted');
+  // Keep the exact SQLite ID for readback, even beyond JavaScript's safe integer range.
   return result.lastInsertRowid;
 }
 
@@ -132,19 +133,29 @@ export function updateFood(db: Database.Database, userId: number, id: FoodId, in
   return db.transaction(() => {
     if (!findOwnedFood(db, userId, id)) return undefined;
 
-    db.prepare(`
+    db.prepare<FoodInput & { id: FoodId; userId: number }>(`
       UPDATE foods SET
-        name = COALESCE(?, name), brand = COALESCE(?, brand), barcode = COALESCE(?, barcode),
-        serving_size = COALESCE(?, serving_size), serving_unit = COALESCE(?, serving_unit),
-        calories = COALESCE(?, calories), carbs_g = COALESCE(?, carbs_g),
-        protein_g = COALESCE(?, protein_g), fat_g = COALESCE(?, fat_g),
-        fiber_g = COALESCE(?, fiber_g), sugar_g = COALESCE(?, sugar_g)
-      WHERE id = ? AND user_id = ?
-    `).run(
-      input.name, input.brand, input.barcode, input.servingSize, input.servingUnit,
-      input.calories, input.carbsG, input.proteinG, input.fatG, input.fiberG, input.sugarG,
-      id, userId,
-    );
+        name = COALESCE(@name, name), brand = COALESCE(@brand, brand), barcode = COALESCE(@barcode, barcode),
+        serving_size = COALESCE(@servingSize, serving_size), serving_unit = COALESCE(@servingUnit, serving_unit),
+        calories = COALESCE(@calories, calories), carbs_g = COALESCE(@carbsG, carbs_g),
+        protein_g = COALESCE(@proteinG, protein_g), fat_g = COALESCE(@fatG, fat_g),
+        fiber_g = COALESCE(@fiberG, fiber_g), sugar_g = COALESCE(@sugarG, sugar_g)
+      WHERE id = @id AND user_id = @userId
+    `).run({
+      id,
+      userId,
+      name: input.name ?? null,
+      brand: input.brand ?? null,
+      barcode: input.barcode ?? null,
+      servingSize: input.servingSize ?? null,
+      servingUnit: input.servingUnit ?? null,
+      calories: input.calories ?? null,
+      carbsG: input.carbsG ?? null,
+      proteinG: input.proteinG ?? null,
+      fatG: input.fatG ?? null,
+      fiberG: input.fiberG ?? null,
+      sugarG: input.sugarG ?? null,
+    });
     return readSavedFood(db, userId, id);
   }).immediate();
 }

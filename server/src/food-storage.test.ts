@@ -12,6 +12,7 @@ beforeEach(() => {
     DELETE FROM recipe_ingredients;
     DELETE FROM recipes;
     DELETE FROM foods;
+    DELETE FROM sqlite_sequence WHERE name = 'foods';
     DELETE FROM users;
     INSERT INTO users (id, email, password_hash, first_name)
       VALUES (1, 'ada@example.com', 'hash', 'Ada'),
@@ -184,7 +185,7 @@ it('reuses barcode Foods within their exact owner and preserves barcode candidat
   expect(unowned).toEqual({
     ...candidate, id: expect.any(Number), user_id: null, measures: '[]', created_at: expect.any(String),
   });
-  expect(first).toEqual({ inserted: true, id: unowned?.id });
+  expect(first).toEqual({ inserted: true, id: BigInt(unowned!.id) });
   expect(foodStorage.findBarcodeFood(db, 1, barcode)).toBeUndefined();
   expect(foodStorage.cacheBarcodeFood(db, null, { ...candidate, name: 'Later shared oats' }))
     .toEqual({ inserted: false, food: unowned });
@@ -197,4 +198,16 @@ it('reuses barcode Foods within their exact owner and preserves barcode candidat
   expect(foodStorage.findBarcodeFood(db, null, barcode)).toEqual(unowned);
   expect(foodStorage.updateFood(db, 1, unowned!.id, { name: 'Claim oats' })).toBeUndefined();
   expect(foodStorage.deleteFood(db, 1, unowned!.id)).toBe(false);
+});
+
+it.each([
+  { path: 'custom creation', save: foodStorage.createCustomFood },
+  { path: 'external save', save: foodStorage.saveExternalFood },
+])('returns the newly inserted row during $path beyond the JavaScript safe integer range', ({ save }) => {
+  const db = getDb();
+  db.exec("INSERT INTO foods (id, user_id, name) VALUES (9007199254740992, 1, 'Earlier food')");
+
+  const saved = save(db, 1, { name: 'New food' });
+  expect(saved.name).toBe('New food');
+  expect(foodStorage.searchSavedFoods(db, 1, 'New food')).toEqual([saved]);
 });

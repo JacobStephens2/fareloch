@@ -57,7 +57,7 @@ router.get('/barcode/:code', optionalAuth, async (req: Request, res: Response) =
     }
 
     const result = foodStorage.cacheBarcodeFood(db, owner, food);
-    res.json({ food: result.inserted ? { id: result.id, ...food } : result.food });
+    res.json({ food: result.inserted ? { id: Number(result.id), ...food } : result.food });
   } catch (e) {
     console.error('Barcode lookup error:', e);
     res.status(500).json({ error: 'Barcode lookup failed' });
