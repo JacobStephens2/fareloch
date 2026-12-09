@@ -27,6 +27,27 @@ it('reads guest weight records saved before waist measurements existed', async (
   ]);
 });
 
+it('adds a waist to a matching guest weigh-in and can record a separate waist-only reading', async () => {
+  const date = '2026-11-04';
+  const { log } = await weight.log({ date, time: '07:30:00', weightLbs: 165, notes: 'Morning' });
+  await auth.updateProfile({ currentWeightLbs: 170 });
+  await expect(weight.log({ date, time: '07:30', waistInches: 31 })).resolves.toEqual({
+    log: { ...log, waist_inches: 31 },
+  });
+  const { log: waistOnly } = await weight.log({ date, time: '08:30', waistInches: 32 });
+  expect(waistOnly).toMatchObject({ weight_lbs: null, waist_inches: 32 });
+  expect((await auth.me()).user.currentWeightLbs).toBe(170);
+  await expect(weight.log({ date })).rejects.toThrow('Enter a weight or waist measurement.');
+});
+
+it('rejects a guest edit onto an equivalent clock time and a waist-only reading without a calendar date', async () => {
+  const { log: first } = await weight.log({ date: '2026-11-04', time: '07:30:00', weightLbs: 165 });
+  const { log: second } = await weight.log({ date: '2026-11-05', weightLbs: 166 });
+  await expect(weight.edit(second.id, { date: first.date, time: '07:30' })).rejects.toThrow('already exists');
+  await expect(weight.log({ date: 'not-a-date', waistInches: 33 })).rejects.toThrow('valid date');
+  expect((await weight.list()).logs).toEqual([second, first]);
+});
+
 it.each([NaN, Infinity, 19.9, 60.1])('rejects invalid guest waist measurements: %s', async (waistInches) => {
   await expect(weight.log({ date: '2026-11-04', weightLbs: 165, waistInches })).rejects.toThrow('Waist');
   expect((await weight.list()).logs).toEqual([]);

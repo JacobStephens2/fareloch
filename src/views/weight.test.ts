@@ -2,7 +2,7 @@ import { Chart } from 'chart.js';
 import { afterEach, beforeAll, beforeEach, expect, it, vi } from 'vitest';
 import { auth, weight } from '../api';
 import { setGuestMode } from '../local-db';
-import { go, startWeightRoutes } from '../test/weight-fixtures';
+import { go, input, reading, startWeightRoutes } from '../test/weight-fixtures';
 
 beforeAll(startWeightRoutes);
 
@@ -40,6 +40,68 @@ it('logs an optional navel waist through the form and displays it alongside weig
   expect(document.querySelector('.weight-entry')!.textContent).toContain('165 lbs');
   expect((await weight.list()).logs[0].waist_inches).toBe(30.8);
   expect(waist!.value).toBe('');
+});
+
+it('logs waist alone without changing the chart or its as-of date after more than 90 waist readings', async () => {
+  await weight.log({ date: '2026-11-03', weightLbs: 165 });
+  for (let minute = 0; minute < 90; minute++) {
+    const time = `0${Math.floor(minute / 60)}:${String(minute % 60).padStart(2, '0')}`;
+    await weight.log({ date: '2026-11-04', time, waistInches: 30 });
+  }
+  await auth.updateProfile({ targetWaistInches: 32 });
+  await showWeight();
+  input('weight-date', '2026-11-05');
+  input('weight-time', '08:30');
+  input('weight-waist', '33');
+  document.querySelector<HTMLFormElement>('#weight-form')!.requestSubmit();
+  await vi.waitFor(() => expect(document.querySelector('.weight-entry')?.textContent).toContain('Waist 33"'));
+  expect(document.querySelector('.weight-entry')?.textContent).not.toContain('lbs');
+  expect(document.querySelector('#waist-summary')?.textContent).toContain('Above ceiling');
+  expect(document.querySelector('#weight-trend-value')?.textContent).toBe('165.0 lbs');
+  expect(document.querySelector('#weight-trend-as-of')?.textContent).toBe('As of 2026-11-03');
+  const chart = Chart.getChart(document.querySelector<HTMLCanvasElement>('#weight-chart')!)!;
+  expect(chart.data.datasets[0].data).toEqual([{ x: Date.parse('2026-11-03T12:00:00Z'), y: 165 }]);
+});
+
+it('edits a guest history entry and preserves its identity, unedited fields, and the logging draft', async () => {
+  const { log } = await weight.log({ date: '2026-11-03', time: '08:30', weightLbs: 165, waistInches: 32, notes: 'Morning' });
+  await weight.log({ date: '2026-11-04', time: '08:30', weightLbs: 167 });
+  await showWeight();
+  input('weight-waist', '31');
+  const editor = document.querySelectorAll<HTMLButtonElement>('.btn-edit-weight')[1];
+  editor.click();
+  expect(document.querySelector<HTMLInputElement>('#weight-waist')!.value).toBe('32');
+  const form = document.querySelector<HTMLFormElement>('#weight-form')!;
+  input('weight-date', '2026-11-04');
+  form.requestSubmit();
+  await vi.waitFor(() => expect(document.querySelector('#weight-message')?.textContent).toContain('already exists'));
+  expect((await weight.list()).logs[1]).toEqual(log);
+
+  input('weight-date', '2026-11-05');
+  input('weight-lbs', '166');
+  form.requestSubmit();
+  await vi.waitFor(() => expect(document.querySelector('.weight-entry')?.textContent).toContain('166 lbs'));
+  expect((await weight.list()).logs[0]).toEqual({ ...log, date: '2026-11-05', weight_lbs: 166 });
+  expect(document.querySelector<HTMLInputElement>('#weight-waist')!.value).toBe('31');
+});
+
+it('shows signed-in mixed history while graphing the compatible weigh-in list', async () => {
+  setGuestMode(false);
+  const weighIn = reading();
+  const waistOnly = { ...reading(165, 8), date: '2026-11-05', weight_lbs: null, waist_inches: 33 };
+  vi.stubGlobal('fetch', async (url: string) => {
+    if (url.endsWith('/weight?limit=90')) {
+      return Response.json({ entries: [waistOnly, weighIn], logs: [weighIn], latestWaist: waistOnly });
+    }
+    if (url.endsWith('/auth/me')) return Response.json({ user: { targetWaistInches: 32 } });
+    throw new Error(`Unexpected request to ${url}`);
+  });
+  await showWeight();
+  expect(document.querySelector('.weight-entry')?.textContent).toContain('Waist 33"');
+  expect(document.querySelector('#waist-summary')?.textContent).toContain('Above ceiling');
+  expect(document.querySelector('#weight-trend-as-of')?.textContent).toBe('As of 2026-11-04');
+  const chart = Chart.getChart(document.querySelector<HTMLCanvasElement>('#weight-chart')!)!;
+  expect(chart.data.datasets[0].data).toEqual([{ x: Date.parse('2026-11-04T07:30:00Z'), y: 165 }]);
 });
 
 it('shows the latest measured waist above the chart even when newer entries have only weight', async () => {

@@ -5,7 +5,11 @@ import { join } from 'node:path';
 import Database from 'better-sqlite3';
 import { expect, it, vi } from 'vitest';
 
-it.each([false, true])('migrates legacy weight logs (time column: %s) and can reopen without losing measurements', async (hasTime) => {
+it.each([
+  { hasTime: false, hasWaist: false },
+  { hasTime: true, hasWaist: false },
+  { hasTime: true, hasWaist: true },
+])('migrates legacy Weight readings with time=$hasTime and waist=$hasWaist', async ({ hasTime, hasWaist }) => {
   const directory = mkdtempSync(join(tmpdir(), 'fareloch-waist-migration-'));
   const file = join(directory, 'test.db');
   const legacy = new Database(file);
@@ -13,17 +17,23 @@ it.each([false, true])('migrates legacy weight logs (time column: %s) and can re
     CREATE TABLE users (id INTEGER PRIMARY KEY);
     INSERT INTO users (id) VALUES (1);
     CREATE TABLE weight_logs (
-      id INTEGER PRIMARY KEY,
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
       user_id INTEGER NOT NULL REFERENCES users(id),
       date TEXT NOT NULL,
       ${hasTime ? "time TEXT NOT NULL DEFAULT ''," : ''}
       weight_lbs REAL NOT NULL,
+      ${hasWaist ? 'waist_inches REAL,' : ''}
       notes TEXT,
       created_at TEXT,
       UNIQUE(user_id, date${hasTime ? ', time' : ''})
     );
     INSERT INTO weight_logs (id, user_id, date, weight_lbs, notes, created_at)
       VALUES (1, 1, '2026-11-03', 164, 'Legacy entry', '2026-11-03 07:00:00');
+    INSERT INTO weight_logs (id, user_id, date, weight_lbs)
+      VALUES (40, 1, '2026-11-04', 165);
+    DELETE FROM weight_logs WHERE id = 40;
+    ${hasTime ? "UPDATE weight_logs SET time = '07:00';" : ''}
+    ${hasWaist ? "UPDATE weight_logs SET waist_inches = 31.4;" : ''}
   `);
   legacy.close();
   let db: Database.Database | undefined;
@@ -31,16 +41,21 @@ it.each([false, true])('migrates legacy weight logs (time column: %s) and can re
     vi.resetModules();
     db = (await import('./db.js')).initDb(file);
     expect(db.prepare('SELECT * FROM weight_logs').get()).toEqual({
-      id: 1, user_id: 1, date: '2026-11-03', time: '', weight_lbs: 164,
-      waist_inches: null, notes: 'Legacy entry', created_at: '2026-11-03 07:00:00',
+      id: 1, user_id: 1, date: '2026-11-03', time: hasTime ? '07:00' : '', weight_lbs: 164,
+      waist_inches: hasWaist ? 31.4 : null, notes: 'Legacy entry', created_at: '2026-11-03 07:00:00',
     });
     expect(db.prepare('SELECT target_waist_inches FROM users').get()).toEqual({ target_waist_inches: null });
     db.prepare('UPDATE weight_logs SET waist_inches = 30.8 WHERE id = 1').run();
+    const newReading = db.prepare("INSERT INTO weight_logs (user_id, date, waist_inches) VALUES (1, '2026-11-04', 31.25)").run();
+    expect(newReading.lastInsertRowid).toBe(41);
     db.prepare('UPDATE users SET target_waist_inches = 31.25 WHERE id = 1').run();
     db.close();
     vi.resetModules();
     db = (await import('./db.js')).initDb(file);
     expect(db.prepare('SELECT waist_inches FROM weight_logs WHERE id = 1').get()).toEqual({ waist_inches: 30.8 });
+    expect(db.prepare('SELECT weight_lbs, waist_inches FROM weight_logs WHERE id = 41').get()).toEqual({
+      weight_lbs: null, waist_inches: 31.25,
+    });
     expect(db.prepare('SELECT target_waist_inches FROM users WHERE id = 1').get()).toEqual({ target_waist_inches: 31.25 });
   } finally {
     if (db?.open) db.close();

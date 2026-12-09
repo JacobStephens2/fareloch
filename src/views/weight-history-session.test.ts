@@ -11,7 +11,7 @@ let dispose = () => {};
 function open(logs = [reading()], isParentLive = () => true) {
   dispose();
   const onDeleteSuccess = vi.fn();
-  dispose = mountWeightHistorySession(host, { logs, isParentLive, onDeleteSuccess });
+  dispose = mountWeightHistorySession(host, { logs, isParentLive, onEdit: vi.fn(), onDeleteSuccess });
   return onDeleteSuccess;
 }
 
@@ -53,6 +53,23 @@ it('presents the first 14 readings in incoming order with the existing labels an
   expect(buttons().map(button => button.dataset.id)).toEqual(['1', '2', '3', '4', '5', '6', '7', '8', '9', '10', '11', '12', '13', '14']);
 });
 
+it('keeps the captured row identity after an edit consumer modifies its copy', () => {
+  const editIds: number[] = [];
+  const onEdit = (selected: ReturnType<typeof reading>) => {
+    editIds.push(selected.id);
+    selected.id = 9;
+  };
+  dispose = mountWeightHistorySession(host, {
+    logs: [reading()], isParentLive: () => true, onEdit, onDeleteSuccess: vi.fn(),
+  });
+  const edit = host.querySelector<HTMLButtonElement>('.btn-edit-weight')!;
+  edit.click();
+  edit.click();
+  expect(editIds).toEqual([7, 7]);
+  buttons()[0].click();
+  expect(weight.delete).toHaveBeenCalledExactlyOnceWith(7);
+});
+
 it('captures numeric identities and presentation despite source and DOM changes', async () => {
   const logs = [reading(165, 7), reading(180, 9)];
   const onSuccess = open(logs);
@@ -78,7 +95,7 @@ it('captures numeric identities and presentation despite source and DOM changes'
 
 it('presents empty history and repeated disposal leaves retained DOM unchanged', () => {
   open([]);
-  expect(host.querySelector('.text-muted')!.textContent).toBe('No weight entries yet. Log your first one above!');
+  expect(host.querySelector('.text-muted')!.textContent).toBe('No entries yet. Log a measurement above.');
   expect(host.querySelector('h3')).toBeNull();
   expect(buttons()).toHaveLength(0);
   const before = host.outerHTML;

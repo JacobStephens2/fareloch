@@ -118,19 +118,4 @@ export interface RecipeIngredient {
   measures: string | null;
 }
 
-export interface WeightLogInput {
-  date: string;
-  weightLbs: number;
-  time?: string;
-  notes?: string;
-  waistInches?: number | null;
-}
-
-export interface WeightLog {
-  id: number;
-  date: string;
-  time: string;
-  weight_lbs: number;
-  waist_inches: number | null;
-  notes: string | null;
-}
+export type { WeightLog, WeightLogInput } from '../server/src/weight-measurement';

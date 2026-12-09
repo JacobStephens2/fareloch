@@ -46,6 +46,9 @@ jobs:
       - name: Test dashboard summary
         run: npm run test:dashboard-summary
 
+      - name: Test Weight history controls
+        run: npm run test:weight-ui
+
       - name: Test Android upgrade
         run: npm run test:android-upgrade
 
