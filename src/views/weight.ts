@@ -35,7 +35,7 @@ export function weightView() {
           <p id="weight-message" class="form-error" role="alert"></p>
           <div class="weight-form-actions">
             <button type="submit" id="weight-submit" class="btn btn-primary btn-block">Log Measurement</button>
-            <button type="button" id="weight-cancel" class="btn btn-outline" hidden>Cancel</button>
+            <button type="button" id="weight-cancel" class="btn btn-weight-secondary" hidden>Cancel</button>
           </div>
         </form>
 

@@ -1337,7 +1337,18 @@ input.searching,
 }
 
 #weight-message:empty {
-  margin: 0;
+  padding: 0;
+}
+
+.btn-weight-secondary {
+  background: transparent;
+  border: 1px dashed var(--outline);
+  color: var(--primary);
+  transition: background 0.2s ease;
+}
+
+.btn-weight-secondary:hover:not(:disabled) {
+  background: var(--surface-low);
 }
 
 .weight-trend-summary {

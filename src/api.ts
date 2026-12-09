@@ -407,10 +407,15 @@ export const workoutDays = {
 
 // Weight
 export const weight = {
-  list: (limit?: number) =>
-    isGuestMode()
-      ? localWeight.list(limit)
-      : request<WeightHistory>(`/weight${limit ? `?limit=${limit}` : ''}`),
+  list: async (limit?: number): Promise<WeightHistory> => {
+    if (isGuestMode()) return localWeight.list(limit);
+    const { logs, entries, latestWaist } = await request<{
+      logs: WeightLog[];
+      entries?: WeightLog[];
+      latestWaist?: WeightLog | null;
+    }>(`/weight${limit ? `?limit=${limit}` : ''}`);
+    return { logs: entries ?? logs, weightLogs: entries ? logs : undefined, latestWaist };
+  },
 
   log: (entry: WeightLogInput) =>
     isGuestMode()

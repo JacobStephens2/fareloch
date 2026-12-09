@@ -80,7 +80,8 @@ async function storedState(auth = token) {
   const user = await profile(undefined, auth);
   expect(history.status).toBe(200);
   expect(user.status).toBe(200);
-  return { logs: (await history.json()).logs, user: (await user.json()).user };
+  const { entries, logs } = await history.json();
+  return { logs: entries ?? logs, user: (await user.json()).user };
 }
 
 async function seedSaveScenario(replacement: boolean) {
@@ -164,7 +165,7 @@ it('persists an optional navel waist measurement and returns it in weight histor
 
 it('logs and exports waist-only readings while preserving profile weight and any matching weigh-in', async () => {
   const date = '2026-11-04';
-  const { log: original } = await (await request('', { date, time: '07:30', weightLbs: 165, notes: 'Morning' })).json();
+  const { log: original } = await (await request('', { date, time: '07:30:00', weightLbs: 165, notes: 'Morning' })).json();
   await profile({ currentWeightLbs: 168 });
 
   const matching = await request('', { date, time: '07:30', waistInches: 32 });
@@ -202,16 +203,38 @@ it('edits by stable ID, preserves untouched fields, and rejects time conflicts a
 it('applies the history limit independently to weigh-ins and returns the latest waist', async () => {
   await request('', { date: '2026-11-03', waistInches: 32 });
   await request('', { date: '2026-11-04', weightLbs: 165 });
-  const { logs, weightLogs, latestWaist } = await (await request('?limit=1')).json();
+  const { logs, entries, latestWaist } = await (await request('?limit=1')).json();
   expect(logs).toEqual([expect.objectContaining({ date: '2026-11-04', weight_lbs: 165 })]);
-  expect(weightLogs).toEqual(logs);
+  expect(entries).toEqual(logs);
   expect(latestWaist).toMatchObject({ date: '2026-11-03', waist_inches: 32 });
 
   await request('', { date: '2026-11-05', waistInches: 33 });
   const newer = await (await request('?limit=1')).json();
-  expect(newer.logs).toEqual([expect.objectContaining({ date: '2026-11-05', weight_lbs: null })]);
-  expect(newer.weightLogs).toEqual(weightLogs);
-  expect(newer.latestWaist).toEqual(newer.logs[0]);
+  expect(newer.logs).toEqual(logs);
+  expect(newer.entries).toEqual([expect.objectContaining({ date: '2026-11-05', weight_lbs: null })]);
+  expect(newer.latestWaist).toEqual(newer.entries[0]);
+});
+
+it.each(['07:30', '07:30:00.000'])('rejects an edit onto the equivalent clock time %s', async (time) => {
+  const { log: first } = await (await request('', { date: '2026-11-04', time: '07:30:00', weightLbs: 165 })).json();
+  const { log: second } = await (await request('', { date: '2026-11-05', weightLbs: 166 })).json();
+  const conflict = await request(`/${second.id}`, { date: first.date, time }, token, 'PUT');
+  expect(conflict.status).toBe(409);
+  expect((await storedState()).logs).toEqual([second, first]);
+});
+
+it('accepts an explicitly blank weight with a valid waist, and rejects invalid waist-only dates', async () => {
+  const valid = await request('', { date: '2028-02-29', weightLbs: '', waistInches: 32 });
+  expect(valid.status).toBe(200);
+  const { log } = await valid.json();
+  expect(log).toMatchObject({ weight_lbs: null, waist_inches: 32 });
+  for (const date of ['not-a-date', '2027-02-29']) {
+    expect((await request('', { date, waistInches: 33 })).status).toBe(400);
+  }
+  const { entries, latestWaist, logs } = await (await request()).json();
+  expect(entries).toEqual([log]);
+  expect(latestWaist).toEqual(log);
+  expect(logs).toEqual([]);
 });
 
 it('updates the matching date and time, keeps other times, and clears an omitted waist', async () => {

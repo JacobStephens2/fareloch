@@ -23,7 +23,7 @@ export function mountWeightHistorySession(container: HTMLElement, {
     row.innerHTML = `
       <span class="weight-date"></span>
       <span class="weight-value"></span>
-      <button type="button" class="btn btn-outline btn-edit-weight">Edit</button>
+      <button type="button" class="btn btn-weight-secondary btn-edit-weight">Edit</button>
       <button type="button" class="btn-icon btn-delete-weight">&times;</button>
     `;
     row.querySelector('.weight-date')!.textContent = label;
@@ -50,9 +50,10 @@ export function mountWeightHistorySession(container: HTMLElement, {
     return lifetime.isLive();
   };
   for (const { log, edit, remove } of rows) {
+    const { id } = log;
     let reserved = false;
     edit.addEventListener('click', () => {
-      if (isLive() && !reserved) onEdit(log, edit);
+      if (isLive() && !reserved) onEdit({ ...log }, edit);
     }, { signal: lifetime.signal });
     remove.addEventListener('click', async () => {
       if (!isLive() || reserved) return;
@@ -63,7 +64,7 @@ export function mountWeightHistorySession(container: HTMLElement, {
       }
       if (!isLive()) return;
       try {
-        await weight.delete(log.id);
+        await weight.delete(id);
       } catch {
         if (isLive()) reserved = false;
         return;

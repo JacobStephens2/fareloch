@@ -2,7 +2,8 @@ import type { User, Food, ExternalFood, MealLog, Recipe, RecipeIngredient, Weigh
 import { type IngredientRow, type Macros, macrosOf, scaleMacros, recipePerServing, roundMacros } from '../server/src/nutrition';
 import { isWaistInches } from '../server/src/waist';
 import {
-  applyWeightChanges, invalidMeasurement, missingMeasurementError, weightNotFound, weightTimeConflict,
+  applyWeightChanges, invalidMeasurement, loggedMeasurements, missingMeasurementError,
+  readingsAtTime, weightDateError, weightNotFound, weightTimeConflict,
   type WeightHistory,
 } from '../server/src/weight-measurement';
 import { dailyCheckValidationError, type DailyCheckKey } from '../server/src/daily-checks';
@@ -756,42 +757,43 @@ export const localWeight = {
     };
   },
 
-  log: async ({ date, weightLbs, time, notes, waistInches }: WeightLogInput): Promise<{ log: WeightLog }> => {
-    if (!date.trim()) throw new Error('Date is required');
-    const error = invalidMeasurement(weightLbs, waistInches);
+  log: async (input: WeightLogInput): Promise<{ log: WeightLog }> => {
+    const { date, weightLbs, time, waistInches } = input;
+    const error = weightDateError(date, weightLbs == null) ?? invalidMeasurement(weightLbs, waistInches);
     if (error) throw new Error(error);
     if (weightLbs == null && waistInches == null) throw new Error(missingMeasurementError);
 
     const logs = getStore<WeightLog[]>('guest_weight', []);
     const timeVal = time || '';
-    const index = logs.findIndex((l) => l.date === date && (l.time || '') === timeVal);
-    const existing = logs[index];
+    const matches = readingsAtTime(logs, date, timeVal, weightLbs == null);
+    if (matches.length > 1) throw new Error(weightTimeConflict);
+    const [existing] = matches;
     const log: WeightLog = {
       id: existing?.id ?? nextId(),
       date,
-      time: timeVal,
-      weight_lbs: weightLbs ?? existing?.weight_lbs ?? null,
-      waist_inches: waistInches ?? null,
-      notes: weightLbs == null && notes === undefined ? existing?.notes ?? null : notes || null,
+      time: existing?.time ?? timeVal,
+      ...loggedMeasurements(input, existing),
     };
-    if (existing) logs[index] = log;
+    if (existing) logs[logs.indexOf(existing)] = log;
     else logs.push(log);
     setStore('guest_weight', logs);
     return { log };
   },
 
   edit: async (id: number, changes: Partial<WeightLogInput>): Promise<{ log: WeightLog }> => {
-    if (changes.date !== undefined && !changes.date.trim()) throw new Error('Date is required');
-    const error = invalidMeasurement(changes.weightLbs, changes.waistInches);
+    const dateError = changes.date === undefined ? undefined : weightDateError(changes.date, true);
+    const error = dateError ?? invalidMeasurement(changes.weightLbs, changes.waistInches);
     if (error) throw new Error(error);
 
     const logs = getStore<WeightLog[]>('guest_weight', []);
     const index = logs.findIndex(log => log.id === id);
     if (index === -1) throw new Error(weightNotFound);
-    const log = applyWeightChanges(logs[index], changes);
+    const existing = logs[index];
+    const log = applyWeightChanges(existing, changes);
     if (log.weight_lbs == null && log.waist_inches == null) throw new Error(missingMeasurementError);
-    if (logs.some(other => other.id !== id && other.date === log.date && (other.time || '') === log.time)) {
-      throw new Error(weightTimeConflict);
+    if (log.date !== existing.date || log.time !== (existing.time || '')) {
+      const otherReadings = logs.filter(other => other.id !== id);
+      if (readingsAtTime(otherReadings, log.date, log.time, true).length) throw new Error(weightTimeConflict);
     }
     logs[index] = log;
     setStore('guest_weight', logs);
