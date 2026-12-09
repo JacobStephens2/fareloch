@@ -1321,6 +1321,25 @@ input.searching,
   max-width: 100%;
 }
 
+.weight-edit-title {
+  font-size: 1.125rem;
+  margin-bottom: 12px;
+}
+
+.weight-form-actions {
+  display: flex;
+  gap: 8px;
+  margin-top: 8px;
+}
+
+.weight-form-actions [hidden] {
+  display: none;
+}
+
+#weight-message:empty {
+  margin: 0;
+}
+
 .weight-trend-summary {
   background: var(--surface-low);
   border-radius: var(--radius);
@@ -1402,6 +1421,11 @@ input.searching,
   display: block;
   font-size: 0.875rem;
   color: var(--text-secondary);
+}
+
+.btn-edit-weight {
+  padding: 6px 10px;
+  font-size: 0.875rem;
 }
 
 .btn-delete-weight {

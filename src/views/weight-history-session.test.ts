@@ -11,7 +11,7 @@ let dispose = () => {};
 function open(logs = [reading()], isParentLive = () => true) {
   dispose();
   const onDeleteSuccess = vi.fn();
-  dispose = mountWeightHistorySession(host, { logs, isParentLive, onDeleteSuccess });
+  dispose = mountWeightHistorySession(host, { logs, isParentLive, onEdit: vi.fn(), onDeleteSuccess });
   return onDeleteSuccess;
 }
 
@@ -78,7 +78,7 @@ it('captures numeric identities and presentation despite source and DOM changes'
 
 it('presents empty history and repeated disposal leaves retained DOM unchanged', () => {
   open([]);
-  expect(host.querySelector('.text-muted')!.textContent).toBe('No weight entries yet. Log your first one above!');
+  expect(host.querySelector('.text-muted')!.textContent).toBe('No entries yet. Log a measurement above.');
   expect(host.querySelector('h3')).toBeNull();
   expect(buttons()).toHaveLength(0);
   const before = host.outerHTML;

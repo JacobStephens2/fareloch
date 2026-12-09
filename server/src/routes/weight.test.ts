@@ -56,9 +56,9 @@ afterAll(async () => {
   getDb().close();
 });
 
-async function request(path = '', body?: unknown, auth: string | null = token) {
+async function request(path = '', body?: unknown, auth: string | null = token, method = body === undefined ? 'GET' : 'POST') {
   return fetch(`${base}${path}`, {
-    method: body === undefined ? 'GET' : 'POST',
+    method,
     headers: {
       ...(auth === null ? {} : { Authorization: `Bearer ${auth}` }),
       'Content-Type': 'application/json',
@@ -162,6 +162,58 @@ it('persists an optional navel waist measurement and returns it in weight histor
   ]);
 });
 
+it('logs and exports waist-only readings while preserving profile weight and any matching weigh-in', async () => {
+  const date = '2026-11-04';
+  const { log: original } = await (await request('', { date, time: '07:30', weightLbs: 165, notes: 'Morning' })).json();
+  await profile({ currentWeightLbs: 168 });
+
+  const matching = await request('', { date, time: '07:30', waistInches: 32 });
+  expect(matching.status).toBe(200);
+  expect((await matching.json()).log).toEqual({ ...original, waist_inches: 32 });
+
+  const separate = await request('', { date, time: '08:30', weightLbs: null, waistInches: 33 });
+  expect(separate.status).toBe(200);
+  const state = await storedState();
+  expect(state.logs[0]).toMatchObject({ time: '08:30', weight_lbs: null, waist_inches: 33 });
+  expect(state.user.currentWeightLbs).toBe(168);
+  expect(await (await request('/export/csv')).text()).toContain('2026-11-04,08:30,,33,');
+});
+
+it('edits by stable ID, preserves untouched fields, and rejects time conflicts and other accounts', async () => {
+  const { entry, before, otherBefore } = await seedSaveScenario(true);
+  const original = before.logs[1];
+  const edit = (id: number, body: unknown) => request(`/${id}`, body, token, 'PUT');
+  const denied = await edit(otherBefore.logs[1].id, { waistInches: 32 });
+  expect(denied.status).toBe(404);
+  const conflict = await edit(original.id, { date: '2026-11-05', time: '08:30' });
+  expect(conflict.status).toBe(409);
+  expect(await storedState()).toEqual(before);
+
+  const edited = await edit(original.id, { date: '2026-11-06', weightLbs: entry.weightLbs });
+  expect(edited.status).toBe(200);
+  const log = { ...original, date: '2026-11-06', weight_lbs: entry.weightLbs };
+  expect((await edited.json()).log).toEqual(log);
+  expect(await storedState()).toEqual({ ...before, logs: [log, before.logs[0]] });
+  expect(await storedState(otherToken)).toEqual(otherBefore);
+  expect((await edit(log.id, { weightLbs: null, waistInches: null })).status).toBe(400);
+  expect((await storedState()).logs[0]).toEqual(log);
+});
+
+it('applies the history limit independently to weigh-ins and returns the latest waist', async () => {
+  await request('', { date: '2026-11-03', waistInches: 32 });
+  await request('', { date: '2026-11-04', weightLbs: 165 });
+  const { logs, weightLogs, latestWaist } = await (await request('?limit=1')).json();
+  expect(logs).toEqual([expect.objectContaining({ date: '2026-11-04', weight_lbs: 165 })]);
+  expect(weightLogs).toEqual(logs);
+  expect(latestWaist).toMatchObject({ date: '2026-11-03', waist_inches: 32 });
+
+  await request('', { date: '2026-11-05', waistInches: 33 });
+  const newer = await (await request('?limit=1')).json();
+  expect(newer.logs).toEqual([expect.objectContaining({ date: '2026-11-05', weight_lbs: null })]);
+  expect(newer.weightLogs).toEqual(weightLogs);
+  expect(newer.latestWaist).toEqual(newer.logs[0]);
+});
+
 it('updates the matching date and time, keeps other times, and clears an omitted waist', async () => {
   const entry = { date: '2026-11-04', time: '07:30', weightLbs: 165, waistInches: 30.8 };
   const original = (await (await request('', entry)).json()).log;
@@ -220,7 +272,11 @@ it.each([{}, { date: '2026-11-04' }, { weightLbs: 165 }, { date: '', weightLbs: 
     const before = await storedState();
     const response = await request('', body);
     expect(response.status).toBe(400);
-    expect(await response.json()).toEqual({ error: 'Date and weight are required' });
+    expect(await response.json()).toEqual({
+      error: !('date' in body) || !body.date ? 'Date is required'
+        : 'weightLbs' in body ? 'Weight must be a number between 50 and 500 pounds'
+        : 'Enter a weight or waist measurement.',
+    });
     expect(await storedState()).toEqual(before);
   },
 );

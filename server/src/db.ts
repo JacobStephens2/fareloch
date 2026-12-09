@@ -4,6 +4,20 @@ import { fileURLToPath } from 'url';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const DB_PATH = path.join(__dirname, '..', 'data', 'macros.db');
+const weightLogsSchema = `
+  CREATE TABLE IF NOT EXISTS weight_logs (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    user_id INTEGER NOT NULL REFERENCES users(id),
+    date TEXT NOT NULL,
+    time TEXT NOT NULL DEFAULT '',
+    weight_lbs REAL,
+    waist_inches REAL,
+    notes TEXT,
+    created_at TEXT DEFAULT (datetime('now')),
+    CHECK(weight_lbs IS NOT NULL OR waist_inches IS NOT NULL),
+    UNIQUE(user_id, date, time)
+  );
+`;
 
 let db: Database.Database;
 
@@ -134,17 +148,7 @@ function initSchema() {
       created_at TEXT DEFAULT (datetime('now'))
     );
 
-    CREATE TABLE IF NOT EXISTS weight_logs (
-      id INTEGER PRIMARY KEY AUTOINCREMENT,
-      user_id INTEGER NOT NULL REFERENCES users(id),
-      date TEXT NOT NULL,
-      time TEXT NOT NULL DEFAULT '',
-      weight_lbs REAL NOT NULL,
-      waist_inches REAL,
-      notes TEXT,
-      created_at TEXT DEFAULT (datetime('now')),
-      UNIQUE(user_id, date, time)
-    );
+    ${weightLogsSchema}
 
     CREATE INDEX IF NOT EXISTS idx_meal_logs_user_date ON meal_logs(user_id, date);
     CREATE INDEX IF NOT EXISTS idx_weight_logs_user_date ON weight_logs(user_id, date);
@@ -169,33 +173,7 @@ function initSchema() {
     `);
   }
 
-  // Migration: add time column to weight_logs and update unique constraint
-  const weightCols = db.prepare("PRAGMA table_info(weight_logs)").all() as any[];
-  const weightColNames = weightCols.map((c: any) => c.name);
-  if (!weightColNames.includes('time')) {
-    db.exec(`
-      CREATE TABLE weight_logs_new (
-        id INTEGER PRIMARY KEY AUTOINCREMENT,
-        user_id INTEGER NOT NULL REFERENCES users(id),
-        date TEXT NOT NULL,
-        time TEXT NOT NULL DEFAULT '',
-        weight_lbs REAL NOT NULL,
-        notes TEXT,
-        created_at TEXT DEFAULT (datetime('now')),
-        UNIQUE(user_id, date, time)
-      );
-      INSERT INTO weight_logs_new (id, user_id, date, time, weight_lbs, notes, created_at)
-        SELECT id, user_id, date, '', weight_lbs, notes, created_at FROM weight_logs;
-      DROP TABLE weight_logs;
-      ALTER TABLE weight_logs_new RENAME TO weight_logs;
-      CREATE INDEX IF NOT EXISTS idx_weight_logs_user_date ON weight_logs(user_id, date);
-    `);
-  }
-
-  const migratedWeightCols = db.prepare("PRAGMA table_info(weight_logs)").all() as { name: string }[];
-  if (!migratedWeightCols.some((column) => column.name === 'waist_inches')) {
-    db.exec('ALTER TABLE weight_logs ADD COLUMN waist_inches REAL');
-  }
+  migrateWeightLogs();
 
   // Migration: workout-day targets and workout_days table
   const userCols = db.prepare("PRAGMA table_info(users)").all() as any[];
@@ -232,4 +210,30 @@ function initSchema() {
       ALTER TABLE recipes ADD COLUMN manual_fat_g REAL;
     `);
   }
+}
+
+function migrateWeightLogs() {
+  db.transaction(() => {
+    const columns = db.prepare('PRAGMA table_info(weight_logs)').all() as { name: string; notnull: number }[];
+    const hasTime = columns.some(column => column.name === 'time');
+    const hasWaist = columns.some(column => column.name === 'waist_inches');
+    const weight = columns.find(column => column.name === 'weight_lbs');
+    if (hasTime && hasWaist && weight?.notnull === 0) return;
+
+    db.exec(`
+      ALTER TABLE weight_logs RENAME TO weight_logs_legacy;
+      ${weightLogsSchema}
+      INSERT INTO weight_logs (id, user_id, date, time, weight_lbs, waist_inches, notes, created_at)
+        SELECT id, user_id, date, ${hasTime ? 'time' : "''"}, weight_lbs,
+          ${hasWaist ? 'waist_inches' : 'NULL'}, notes, created_at FROM weight_logs_legacy;
+      INSERT INTO sqlite_sequence (name, seq)
+        SELECT 'weight_logs', seq FROM sqlite_sequence WHERE name = 'weight_logs_legacy'
+          AND NOT EXISTS (SELECT 1 FROM sqlite_sequence WHERE name = 'weight_logs');
+      UPDATE sqlite_sequence SET seq = MAX(seq, COALESCE(
+        (SELECT seq FROM sqlite_sequence WHERE name = 'weight_logs_legacy'), 0
+      )) WHERE name = 'weight_logs';
+      DROP TABLE weight_logs_legacy;
+      CREATE INDEX idx_weight_logs_user_date ON weight_logs(user_id, date);
+    `);
+  }).immediate();
 }

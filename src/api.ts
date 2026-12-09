@@ -1,6 +1,7 @@
 import { Capacitor } from '@capacitor/core';
 import type { User, Food, ExternalFood, MealLog, Recipe, RecipeIngredient, WeightLog, WeightLogInput } from './types';
 import type { DailyCheckKey } from '../server/src/daily-checks';
+import type { WeightHistory } from '../server/src/weight-measurement';
 import {
   isGuestMode,
   clearGuestData,
@@ -409,7 +410,7 @@ export const weight = {
   list: (limit?: number) =>
     isGuestMode()
       ? localWeight.list(limit)
-      : request<{ logs: WeightLog[] }>(`/weight${limit ? `?limit=${limit}` : ''}`),
+      : request<WeightHistory>(`/weight${limit ? `?limit=${limit}` : ''}`),
 
   log: (entry: WeightLogInput) =>
     isGuestMode()
@@ -417,6 +418,14 @@ export const weight = {
       : request<{ log: WeightLog }>('/weight', {
           method: 'POST',
           body: JSON.stringify(entry),
+        }),
+
+  edit: (id: number, changes: Partial<WeightLogInput>) =>
+    isGuestMode()
+      ? localWeight.edit(id, changes)
+      : request<{ log: WeightLog }>(`/weight/${id}`, {
+          method: 'PUT',
+          body: JSON.stringify(changes),
         }),
 
   delete: (id: number) =>
