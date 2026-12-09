@@ -1,0 +1,49 @@
+# Threat model
+
+This states what Fareloch protects, who can reach it, and which risks are accepted, so a security review rates findings against a stated scope instead of assuming the worst. Read it before rating a finding.
+
+## What this protects
+
+- **The production site at `https://fareloch.app`** (legacy alias `macros.stephens.page` 301s to it). Apache on stephens.page serves the Vite build from `dist/` and proxies `/api` to the Express server in `server/src/index.ts` on `127.0.0.1:3457`, run by the `macros-api` systemd unit (`DEPLOYMENT.md`).
+- **Account data in one SQLite file**, `server/data/macros.db` (`server/src/db.ts`): email, name, bcrypt password hashes (`server/src/account-auth.ts`), profile measurements and targets, meal logs, custom foods, recipes, weight and waist readings, workout days, daily checks, and email-verification and password-reset tokens. This is health data about real people and is the main asset.
+- **Server secrets**, set in the systemd environment and never in the repo: `JWT_SECRET`, `SMTP_USER`, `SMTP_PASS`, `USDA_API_KEY`, `FATSECRET_CLIENT_ID`, `FATSECRET_CLIENT_SECRET`.
+- **The deploy path.** `.github/workflows/deploy.yml` runs on every push to `main` and SSHes to `jacob@stephens.page` with the `DEPLOY_KEY` repository secret, pinned to the host key in the workflow, and asks the host to deploy that commit SHA.
+- **The Android build** (`android/`, Capacitor app id `app.fareloch`), built and signed locally by Jacob, not in CI. It loads the bundled web build and calls `https://fareloch.app/api`.
+
+## Who can supply input, and how far each is trusted
+
+| Principal | Trust | Reaches the code through |
+|---|---|---|
+| Jacob Stephens (sole maintainer) | Full. The only account with write access, the only release approver and the only deployer. | Commits, tags, workflow dispatch, repository settings |
+| thirdshift agents running as Jacob's account | Full, the same as the maintainer (unattended Harness sessions are trusted by design). | Pull requests reviewed by CI and the Security review |
+| Anonymous visitors | Untrusted | `/api/auth/register`, `login`, `verify-email`, `forgot-password`, `reset-password`, `logout` (`server/src/routes/auth.ts`); `/api/foods/search` and `/api/foods/barcode/:code` (`server/src/routes/foods.ts`); `/api/health` |
+| Signed-in users | Untrusted toward every other account | All other `/api/*` routes in `server/src/routes/`, with a JWT cookie or `Authorization: Bearer` header |
+| Food data providers (Open Food Facts, USDA FoodData Central, FatSecret) | Untrusted data | Responses parsed in `server/src/external-food-lookup.ts` |
+| Upstream GitHub-owned actions (`actions/*`, `github/*`) and the npm registry | Trusted platform. A compromise of these is out of scope except as defence in depth. | CI and release workflows |
+| Third-party actions and dependencies | Partly trusted. Pinning and lockfile integrity are expected. | CI, release workflows, lockfile |
+
+## Boundaries this project enforces
+
+- **Authentication.** `server/src/middleware/auth.ts` verifies a JWT signed with `JWT_SECRET` (30-day expiry) from the `token` cookie (`httpOnly`, `SameSite=Strict`, `Secure` in production) or a Bearer header. `requireAuth` guards every route outside the anonymous list above; `daily-checks.ts` applies it with `router.use`.
+- **Account isolation.** Every stored read and write binds the caller's `userId` from the verified token into the SQL (`food-storage.ts`, `meal-log.ts`, `signed-in-recipe.ts`, `weight-mutations.ts`, `profile.ts`). Ids in the URL or body never select another account's rows.
+- **Credentials and tokens.** Passwords are bcrypt-hashed; verification and reset tokens are 32 random bytes from `crypto.randomBytes` (`server/src/account-auth.ts`).
+- **Abuse limits.** `express-rate-limit` in `server/src/index.ts` caps login, register and forgot-password at 10 requests a minute and all of `/api` at 120.
+- **Cross-origin access.** `server/src/index.ts` echoes CORS credentials only for a fixed origin list (`fareloch.app`, the legacy alias, Capacitor and localhost dev origins).
+- **SQL.** Queries are `better-sqlite3` prepared statements. Request values are bound parameters; interpolated fragments are column names and joins fixed in code.
+- **CI.** `.github/workflows/ci.yml` and `deploy.yml` run with `contents: read` and never run on fork code with secrets: deploy triggers only on push to `main` or dispatch.
+
+## Accepted risks (rate low or informational)
+
+- **Single-maintainer release path.** A finding that requires a second account with write access who is not the release approver has no crossed boundary while Jacob is the only writer. Rate it low and note that it becomes relevant if a collaborator is added.
+- **Upstream platform compromise.** A finding whose only path is a compromised or re-pointed GitHub-owned action tag, or a compromised npm CLI release, is defence in depth. Rate it low. Third-party actions pinned by mutable tag remain worth fixing at low.
+- **Open registration.** Anyone can create an account. Account creation alone is a feature, not a finding.
+- **Shared barcode cache.** A barcode lookup by an anonymous caller stores the provider's result as a `foods` row with no owner, which every caller can then read (`foodVisibleToCaller` in `server/src/food-storage.ts`). These rows hold public product nutrition data only.
+- **Guest mode stays on the device.** Guest data lives in the browser's `localStorage` (`src/local-db.ts`) and never reaches the server. Anyone with the unlocked device can read it.
+- **Anonymous food search reaches paid providers.** `/api/foods/search` and `/barcode` work without sign-in and spend the server's provider quota, bounded by the `/api` rate limit.
+
+## Out of scope
+
+- Vendored and third-party code.
+- Denial of service by volume against shared hosting.
+- Attacks that need access to Jacob's own devices or GitHub account.
+- The host's Apache, TLS and systemd configuration, and the host-side deploy command, which live outside this repo.
