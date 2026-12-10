@@ -76,6 +76,17 @@ export function listMyFoods(db: Database.Database, userId: number) {
   ).all(userId);
 }
 
+export function listEnteredFoods(db: Database.Database, userId: number) {
+  return db.prepare<[number, number], StoredFood>(`
+    SELECT f.* FROM (
+      SELECT DISTINCT food_id FROM meal_logs WHERE user_id = ? AND food_id IS NOT NULL
+    ) logged
+    JOIN foods f ON f.id = logged.food_id
+    WHERE ${foodVisibleToCaller('f')}
+    ORDER BY f.name, f.id
+  `).all(userId, userId);
+}
+
 function foodValuesWithDefaults(input: FoodInput) {
   return {
     brand: input.brand || null,

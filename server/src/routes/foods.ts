@@ -74,6 +74,12 @@ router.get('/recent', requireAuth, (req: Request, res: Response) => {
   res.json({ foods: foodStorage.listRecentFoods(getDb(), req.user!.userId) });
 });
 
+router.get('/entered', requireAuth, (req, res) => {
+  const { userId } = req.user!;
+  res.set('Cache-Control', 'private, no-store');
+  res.json({ userId, foods: foodStorage.listEnteredFoods(getDb(), userId) });
+});
+
 // Create custom food
 router.post('/', requireAuth, (req: Request, res: Response) => {
   try {

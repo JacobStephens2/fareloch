@@ -40,7 +40,8 @@ export default defineConfig(({ mode }) => ({
         navigateFallback: '/index.html',
         runtimeCaching: [
           {
-            urlPattern: ({ url }) => url.pathname.startsWith('/api/'),
+            urlPattern: ({ url }) => url.pathname.startsWith('/api/') &&
+              !['/api/auth/me', '/api/foods/entered'].includes(url.pathname),
             handler: 'NetworkFirst',
             options: {
               cacheName: 'api-cache',

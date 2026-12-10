@@ -2,7 +2,8 @@ import { afterEach, beforeAll, beforeEach, expect, it, vi } from 'vitest';
 import { foods, meals, recipes, setToken } from '../api';
 import { setGuestMode } from '../local-db';
 import { route, startRouter } from '../router';
-import { state } from '../state';
+import { setState, state } from '../state';
+import type { User } from '../types';
 import { deferred, externalFood, food } from '../test/food-search-fixtures';
 import { change, click, go } from '../test/recipe-editor-fixtures';
 import { logFoodView } from './log-food';
@@ -25,6 +26,7 @@ beforeEach(() => {
 
 afterEach(() => {
   go('/other');
+  setState({ user: null });
   vi.useRealTimers();
   vi.restoreAllMocks();
   vi.unstubAllGlobals();
@@ -32,9 +34,172 @@ afterEach(() => {
 
 const settle = () => vi.advanceTimersByTimeAsync(0);
 
+function signInAs(id: number): void {
+  const user: User = {
+    id, email: `account-${id}@example.com`, firstName: 'Account', emailVerified: true,
+    heightInches: 70, currentWeightLbs: 150, targetWaistInches: null,
+    targetCalories: 2000, targetCarbsG: 250, targetProteinG: 100, targetFatG: 60,
+    workoutTargetCalories: 2200, workoutTargetCarbsG: 270, workoutTargetProteinG: 110, workoutTargetFatG: 70,
+  };
+  setGuestMode(false);
+  setToken(`account-${id}`);
+  setState({ user });
+}
+
 it('focuses Search foods when entering Log Food', () => {
   go('/log?date=2026-04-01&meal=lunch');
   expect(document.activeElement?.id).toBe('food-search');
+});
+
+it('shows Guest Entered Foods before searching online and keeps Saved and External Results below', async () => {
+  const entered = (await foods.create({ ...food('Rolled oats'), brand: 'Morning Mill' })).food;
+  const saved = (await foods.create({ ...food('Steel-cut oats'), brand: 'Mill Pantry' })).food;
+  for (const date of ['2024-01-01', '2026-04-01']) {
+    await meals.log({ date, mealType: 'breakfast', foodId: entered.id });
+  }
+  await meals.quickLog({ date: '2026-04-01', mealType: 'breakfast', name: 'Millet toast' });
+  const online = deferred<Response>();
+  const fetch = vi.fn(() => online.promise);
+  vi.stubGlobal('fetch', fetch);
+  go('/log?date=2026-04-01&meal=lunch');
+  change('food-search', '  MILL  ');
+  const host = document.querySelector('#tab-content')!;
+  const headings = () => Array.from(host.querySelectorAll('h4'), heading => heading.textContent);
+  const names = () => Array.from(host.querySelectorAll('.food-item-name'), row => row.textContent);
+  expect(fetch).not.toHaveBeenCalled();
+  expect(headings()).toEqual(['Entered Foods']);
+  expect(names()).toEqual([entered.name]);
+
+  await vi.advanceTimersByTimeAsync(400);
+  expect(names()).toEqual([entered.name, saved.name]);
+  online.resolve(Response.json({ foods: [], external: [externalFood('Millet flakes')] }));
+  await settle();
+  expect(headings()).toEqual(['Entered Foods', 'Saved Foods', 'External Results']);
+  expect(names()).toEqual([entered.name, saved.name, 'Millet flakes']);
+});
+
+it('uses warmed Entered Foods on a later visit with both online searches blocked and keeps accounts separate', async () => {
+  const oats = { ...food('Older rolled oats'), brand: 'Morning Mill', user_id: 42, id: 4 };
+  const rye = { ...food('New account rye'), brand: 'Morning Mill', user_id: 43, id: 5 };
+  let allowHistory = true;
+  const online = deferred<Response>();
+  const fetch = vi.fn(async (url: string, options: RequestInit) => {
+    if (url === '/api/foods/entered' && allowHistory) {
+      const isOwner = new Headers(options.headers).get('Authorization') === 'Bearer account-42';
+      return Response.json({ userId: isOwner ? 42 : 43, foods: [isOwner ? oats : rye] });
+    }
+    if (url === '/api/foods/recent') return Response.json({ foods: [] });
+    if (url.startsWith('/api/foods/search?')) return online.promise;
+    throw new Error('Network unavailable');
+  });
+  vi.stubGlobal('fetch', fetch);
+  const visit = () => go('/log?date=2026-04-01&meal=lunch');
+  const findMatch = () => change('food-search', 'MORNING');
+  const rows = () => Array.from(document.querySelectorAll('#tab-content .food-item-name'), row => row.textContent);
+
+  signInAs(42);
+  visit();
+  await settle();
+  go('/other');
+  allowHistory = false;
+  const searched = () => fetch.mock.calls.filter(([url]) => url.startsWith('/api/foods/search?')).map(([url]) => url);
+  visit();
+  findMatch();
+  expect(rows()).toEqual([oats.name]);
+  expect(searched()).toEqual([]);
+  await vi.advanceTimersByTimeAsync(400);
+  expect(searched()).toEqual(['/api/foods/search?q=MORNING&savedOnly=true', '/api/foods/search?q=MORNING']);
+  expect(rows()).toEqual([oats.name]);
+  click('#tab-content .food-item');
+  expect(document.querySelector('#modal-food-name')!.textContent).toBe(oats.name);
+  expect(document.querySelector('#modal-body')!.textContent).toContain('cup');
+  expect(document.querySelector('#modal-body')!.textContent).toContain('100');
+  click('#modal-close');
+  online.reject(new Error('Network unavailable'));
+  await settle();
+  expect(rows()).toEqual([oats.name]);
+  expect(document.querySelector('#tab-content .form-error')!.textContent).toBe('Search failed');
+
+  go('/other');
+  signInAs(43);
+  allowHistory = true;
+  visit();
+  findMatch();
+  expect(rows()).toEqual([]);
+  await settle();
+  expect(rows()).toEqual([rye.name]);
+  go('/other');
+  signInAs(42);
+  allowHistory = false;
+  visit();
+  findMatch();
+  expect(rows()).toEqual([oats.name]);
+});
+
+it('refreshes signed-in Entered Foods after Meal changes and ignores an older history response', async () => {
+  signInAs(44);
+  const first = { ...food('Oat flakes'), user_id: 44, id: 7 };
+  const second = { ...food('Oat milk'), user_id: 44, id: 8 };
+  const write = deferred<Response>();
+  const olderHistory = deferred<Response>();
+  const history = vi.fn()
+    .mockResolvedValueOnce(Response.json({ userId: 44, foods: [first] }))
+    .mockReturnValueOnce(olderHistory.promise)
+    .mockResolvedValueOnce(Response.json({ userId: 44, foods: [second] }));
+  vi.stubGlobal('fetch', (url: string) => {
+    if (url === '/api/foods/entered') return history();
+    if (url === '/api/foods/recent') return Promise.resolve(Response.json({ foods: [] }));
+    if (url === '/api/meals') return write.promise;
+    if (url === '/api/meals/4') return Promise.resolve(Response.json({ success: true }));
+    throw new Error(`Unexpected request: ${url}`);
+  });
+  go('/log?date=2026-04-01&meal=lunch');
+  await settle();
+  change('food-search', 'oat');
+  const rows = () => Array.from(document.querySelectorAll('#tab-content .food-item-name'), row => row.textContent);
+  expect(rows()).toEqual([first.name]);
+
+  const adding = meals.log({ date: '2026-04-01', mealType: 'lunch', foodId: second.id });
+  expect(history).toHaveBeenCalledTimes(1);
+  write.resolve(Response.json({ meal: { id: 5 } }));
+  await adding;
+  expect(history).toHaveBeenCalledTimes(2);
+  await meals.delete(4);
+  await settle();
+  expect(rows()).toEqual([second.name]);
+  olderHistory.resolve(Response.json({ userId: 44, foods: [first, second] }));
+  await settle();
+  expect(rows()).toEqual([second.name]);
+});
+
+it('retains an available history response when a newer refresh fails', async () => {
+  signInAs(45);
+  const oats = { ...food('Rolled oats'), user_id: 45, id: 9 };
+  const afterFoodLog = deferred<Response>();
+  const history = vi.fn()
+    .mockResolvedValueOnce(Response.json({ userId: 45, foods: [] }))
+    .mockReturnValueOnce(afterFoodLog.promise)
+    .mockResolvedValueOnce(Response.json({ error: 'Unavailable' }, { status: 503 }));
+  vi.stubGlobal('fetch', (url: string) => {
+    if (url === '/api/foods/entered') return history();
+    if (url === '/api/foods/recent') return Promise.resolve(Response.json({ foods: [] }));
+    if (url === '/api/meals' || url === '/api/meals/quick') {
+      return Promise.resolve(Response.json({ meal: { id: 19 } }));
+    }
+    throw new Error(`Unexpected request: ${url}`);
+  });
+
+  go('/log?date=2026-04-01&meal=lunch');
+  await settle();
+  change('food-search', 'oat');
+  await meals.log({ date: '2026-04-01', mealType: 'lunch', foodId: oats.id });
+  await meals.quickLog({ date: '2026-04-01', mealType: 'lunch', name: 'Leftovers' });
+  await settle();
+  expect(history).toHaveBeenCalledTimes(3);
+
+  afterFoodLog.resolve(Response.json({ userId: 45, foods: [oats] }));
+  await settle();
+  expect(document.querySelector('#tab-content .food-item-name')?.textContent).toBe(oats.name);
 });
 
 it('Done reports a rejected pending quick-log', async () => {
