@@ -6,7 +6,7 @@ interface EnteredFoodHistory {
 }
 
 const changes = new EventTarget();
-const pending = new Map<number, symbol>();
+const pending = new Map<number, { started: number; published: number; inFlight: number }>();
 let cached: { key: string; json: string | null; foods: Food[] } | undefined;
 
 function cacheKey(userId: number) {
@@ -27,21 +27,24 @@ export function readEnteredFoodCache(userId: number): Food[] {
 }
 
 export async function refreshEnteredFoodCache(userId: number, load: () => Promise<EnteredFoodHistory>) {
-  const revision = Symbol();
-  pending.set(userId, revision);
+  const refreshes = pending.get(userId) ?? { started: 0, published: 0, inFlight: 0 };
+  pending.set(userId, refreshes);
+  const revision = ++refreshes.started;
+  refreshes.inFlight++;
   try {
     const response = await load();
-    // Concurrent refreshes and credentials changes must not publish into the wrong snapshot.
-    if (pending.get(userId) !== revision || response.userId !== userId) return;
+    // A newer successful snapshot supersedes older responses. A failed refresh leaves them usable.
+    if (revision < refreshes.published || response.userId !== userId) return;
     const key = cacheKey(userId);
     const json = JSON.stringify(response.foods);
-    if (localStorage.getItem(key) === json) return;
-    localStorage.setItem(key, json);
-    changes.dispatchEvent(new Event('change'));
+    const changed = localStorage.getItem(key) !== json;
+    if (changed) localStorage.setItem(key, json);
+    refreshes.published = revision;
+    if (changed) changes.dispatchEvent(new Event('change'));
   } catch {
     // Preserve the last usable history if the network or storage is unavailable.
   } finally {
-    if (pending.get(userId) === revision) pending.delete(userId);
+    if (--refreshes.inFlight === 0) pending.delete(userId);
   }
 }
 

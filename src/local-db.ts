@@ -370,6 +370,11 @@ export const localAuth = {
 };
 
 // Foods
+export function matchLocalFoods(foods: Food[], q: string): Food[] {
+  const query = q.toLowerCase();
+  return foods.filter(food => food.name.toLowerCase().includes(query) || food.brand?.toLowerCase().includes(query));
+}
+
 export const localFoods = {
   entered: (): Food[] => {
     const logged = new Set(getStore<MealLog[]>('guest_meals', []).map(meal => meal.food_id));
@@ -377,12 +382,7 @@ export const localFoods = {
   },
 
   search: async (q: string): Promise<{ foods: Food[]; external: ExternalFood[] }> => {
-    const all = getStore<Food[]>('guest_foods', []);
-    const query = q.toLowerCase();
-    const foods = all.filter(
-      (f) => f.name.toLowerCase().includes(query) || (f.brand && f.brand.toLowerCase().includes(query))
-    );
-    return { foods, external: [] };
+    return { foods: matchLocalFoods(getStore<Food[]>('guest_foods', []), q), external: [] };
   },
 
   barcode: async (_code: string): Promise<{ food: Food }> => {

@@ -12,7 +12,7 @@ afterEach(() => {
   vi.restoreAllMocks();
 });
 
-function setup(kind: 'meal' | 'ingredient' = 'ingredient') {
+function setup(kind: 'meal' | 'ingredient' = 'ingredient', findEnteredFoods?: (query: string) => FoodSearchResult['foods']) {
   const root = document.createElement('section');
   root.innerHTML = kind === 'meal'
     ? '<input id="food-search"><div id="tab-content">Another tab</div>'
@@ -27,7 +27,7 @@ function setup(kind: 'meal' | 'ingredient' = 'ingredient') {
   };
   const selected = vi.fn();
   const notified = vi.fn();
-  const session = mountFoodSearch(root, { kind, foods: operations, onSelect: selected, onQueryInput: notified });
+  const session = mountFoodSearch(root, { kind, foods: operations, findEnteredFoods, onSelect: selected, onQueryInput: notified });
   disposals.push(session.dispose);
   function type(value: string) {
     input.value = value;
@@ -35,6 +35,38 @@ function setup(kind: 'meal' | 'ingredient' = 'ingredient') {
   }
   return { root, input, host, operations, selected, notified, session, type };
 }
+
+it('matches Entered Foods from the first character without an online search', async () => {
+  const oats = food('Older oats');
+  const { host, operations, selected, session } = setup('meal', query => query === 'O' ? [oats] : []);
+  session.setActive(true);
+  session.setQuery('O');
+  expect(host.querySelector('h4')?.textContent).toBe('Entered Foods');
+  await vi.advanceTimersByTimeAsync(400);
+  expect(operations.search).not.toHaveBeenCalled();
+  host.querySelector<HTMLElement>('.food-item')!.click();
+  expect(selected).toHaveBeenCalledWith(oats);
+});
+
+it('keeps the Entered Food row selectable across loading and failure, then retires it on a query change', async () => {
+  const oats = food('Older oats');
+  const { host, operations, selected, session } = setup('meal', query => query === 'oat' ? [oats] : []);
+  const online = deferred<FoodSearchResult>();
+  operations.search.mockReturnValueOnce(online.promise);
+  session.setActive(true);
+  session.setQuery('oat');
+  const row = host.querySelector<HTMLElement>('.food-item')!;
+  await vi.advanceTimersByTimeAsync(400);
+  expect(host.querySelector('.food-item')).toBe(row);
+  online.reject(new Error('Offline'));
+  await vi.advanceTimersByTimeAsync(0);
+  expect(host.querySelector('.form-error')?.textContent).toBe('Search failed');
+  row.click();
+  expect(selected).toHaveBeenCalledExactlyOnceWith(oats);
+  session.setQuery('rye');
+  row.click();
+  expect(selected).toHaveBeenCalledTimes(1);
+});
 
 it('starts inactive, trims transport queries without changing raw input, and replaces the debounce', async () => {
   const { input, host, operations, session, type, notified } = setup();

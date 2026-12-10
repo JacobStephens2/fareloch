@@ -172,6 +172,36 @@ it('refreshes signed-in Entered Foods after Meal changes and ignores an older hi
   expect(rows()).toEqual([second.name]);
 });
 
+it('retains an available history response when a newer refresh fails', async () => {
+  signInAs(45);
+  const oats = { ...food('Rolled oats'), user_id: 45, id: 9 };
+  const afterFoodLog = deferred<Response>();
+  const history = vi.fn()
+    .mockResolvedValueOnce(Response.json({ userId: 45, foods: [] }))
+    .mockReturnValueOnce(afterFoodLog.promise)
+    .mockResolvedValueOnce(Response.json({ error: 'Unavailable' }, { status: 503 }));
+  vi.stubGlobal('fetch', (url: string) => {
+    if (url === '/api/foods/entered') return history();
+    if (url === '/api/foods/recent') return Promise.resolve(Response.json({ foods: [] }));
+    if (url === '/api/meals' || url === '/api/meals/quick') {
+      return Promise.resolve(Response.json({ meal: { id: 19 } }));
+    }
+    throw new Error(`Unexpected request: ${url}`);
+  });
+
+  go('/log?date=2026-04-01&meal=lunch');
+  await settle();
+  change('food-search', 'oat');
+  await meals.log({ date: '2026-04-01', mealType: 'lunch', foodId: oats.id });
+  await meals.quickLog({ date: '2026-04-01', mealType: 'lunch', name: 'Leftovers' });
+  await settle();
+  expect(history).toHaveBeenCalledTimes(3);
+
+  afterFoodLog.resolve(Response.json({ userId: 45, foods: [oats] }));
+  await settle();
+  expect(document.querySelector('#tab-content .food-item-name')?.textContent).toBe(oats.name);
+});
+
 it('Done reports a rejected pending quick-log', async () => {
   setGuestMode(false);
   const pending = deferred<Response>();

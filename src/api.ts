@@ -9,6 +9,7 @@ import {
   clearGuestData,
   localAuth,
   localFoods,
+  matchLocalFoods,
   localMeals,
   localRecipes,
   localWeight,
@@ -114,7 +115,7 @@ export const auth = {
     return res;
   },
 
-  me: () => (isGuestMode() ? localAuth.me() : request<{ user: User }>('/auth/me')),
+  me: () => (isGuestMode() ? localAuth.me() : request<{ user: User }>('/auth/me', { cache: 'no-store' })),
 
   updateProfile: (data: Partial<User>) =>
     isGuestMode()
@@ -179,10 +180,9 @@ async function refreshAfterMealChange<T>(write: Promise<T>): Promise<T> {
 // Guest mode stores that save on this device, and uses local-db for recent, custom, create, and delete.
 export const foods = {
   entered: (q: string): Food[] => {
-    const query = q.toLowerCase();
-    const userId = signedInAccount();
-    const entered = userId !== undefined ? readEnteredFoodCache(userId) : isGuestMode() ? localFoods.entered() : [];
-    return entered.filter(food => food.name.toLowerCase().includes(query) || food.brand?.toLowerCase().includes(query));
+    if (isGuestMode()) return matchLocalFoods(localFoods.entered(), q);
+    const userId = state.user?.id;
+    return userId === undefined ? [] : matchLocalFoods(readEnteredFoodCache(userId), q);
   },
 
   refreshEntered: async () => {

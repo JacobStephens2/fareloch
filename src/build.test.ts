@@ -6,6 +6,7 @@ import { createRequire } from 'node:module';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { runInNewContext } from 'node:vm';
 
 it('builds web PWA and native assets without the test runner installed', async () => {
   const root = fileURLToPath(new URL('../', import.meta.url));
@@ -34,7 +35,28 @@ it('builds web PWA and native assets without the test runner installed', async (
     expect(build.status, `${build.stdout}\n${build.stderr}`).toBe(0);
     expect(await readFile(join(stage, 'dist/index.html'), 'utf8')).toContain('manifest.webmanifest');
     expect(await readFile(join(stage, 'dist/index.html'), 'utf8')).not.toContain('registerSW.js');
-    expect(await readdir(join(stage, 'dist'))).toContain('sw.js');
+    const serviceWorker = await readFile(join(stage, 'dist/sw.js'), 'utf8');
+    const matchesApiCache: Array<(request: { url: URL }) => boolean> = [];
+    class WorkboxHandler {}
+    runInNewContext(serviceWorker, {
+      self: { define() {}, skipWaiting() {} },
+      define: (_modules: string[], register: (workbox: object) => void) => register({
+        clientsClaim() {},
+        precacheAndRoute() {},
+        cleanupOutdatedCaches() {},
+        createHandlerBoundToURL() {},
+        registerRoute: (match: (request: { url: URL }) => boolean, _handler: unknown, method?: string) => {
+          if (method === 'GET') matchesApiCache.push(match);
+        },
+        NavigationRoute: WorkboxHandler,
+        NetworkFirst: WorkboxHandler,
+        ExpirationPlugin: WorkboxHandler,
+      }),
+    });
+    const caches = (path: string) => matchesApiCache.some(match => match({ url: new URL(path, 'https://fareloch.test') }));
+    expect(caches('/api/foods/recent')).toBe(true);
+    expect(caches('/api/auth/me')).toBe(false);
+    expect(caches('/api/foods/entered')).toBe(false);
 
     const androidBuild = spawnSync('npm', ['run', 'build:android'], {
       cwd: stage,
