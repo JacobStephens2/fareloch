@@ -371,6 +371,11 @@ export const localAuth = {
 
 // Foods
 export const localFoods = {
+  entered: (): Food[] => {
+    const logged = new Set(getStore<MealLog[]>('guest_meals', []).map(meal => meal.food_id));
+    return getStore<Food[]>('guest_foods', []).filter(food => logged.has(food.id));
+  },
+
   search: async (q: string): Promise<{ foods: Food[]; external: ExternalFood[] }> => {
     const all = getStore<Food[]>('guest_foods', []);
     const query = q.toLowerCase();

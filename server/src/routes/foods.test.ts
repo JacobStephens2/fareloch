@@ -159,6 +159,48 @@ it('saved-only search returns matching caller foods without contacting external 
   expect(upstreamCalls).toEqual([]);
 });
 
+it('serves the caller’s distinct, visible Entered Foods from all Meal history', async () => {
+  const account = addUser('entered-owner@example.com', 'Ada');
+  const other = addUser('entered-other@example.com', 'Grace');
+  const token = tokenFor(account, 'entered-owner@example.com', 'Ada');
+  const otherToken = tokenFor(other, 'entered-other@example.com', 'Grace');
+  const older = (await postSave(token, { ...oats, name: 'Historic rolled oats' })).data.food;
+  const unlogged = (await postSave(token, { ...oats, name: 'Unlogged oats', sourceId: 'unlogged' })).data.food;
+  const hidden = (await postSave(otherToken, { ...oats, name: 'Private oats' })).data.food;
+  const insertFood = getDb().prepare('INSERT INTO foods (name, source) VALUES (?, ?)');
+  const insertMeal = getDb().prepare(`
+    INSERT INTO meal_logs (user_id, date, meal_type, food_id, created_at)
+    VALUES (?, ?, 'breakfast', ?, ?)
+  `);
+  insertMeal.run(account, '2020-01-01', older.id, '2020-01-01');
+  insertMeal.run(account, '2020-01-02', older.id, '2020-01-02');
+  insertMeal.run(other, '2020-01-02', unlogged.id, '2020-01-02');
+  insertMeal.run(account, '2020-01-03', hidden.id, '2020-01-03');
+  insertMeal.run(account, '2020-01-04', null, '2020-01-04');
+  for (let index = 0; index < 21; index++) {
+    const { lastInsertRowid } = insertFood.run(`More recent food ${index}`, 'manual');
+    insertMeal.run(account, '2026-04-01', lastInsertRowid, '2026-04-01');
+  }
+
+  const url = `http://127.0.0.1:${port}/api/foods`;
+  const options = { headers: { Authorization: `Bearer ${token}` } };
+  const recent = await fetch(`${url}/recent`, options);
+  expect((await recent.json()).foods).not.toContainEqual(older);
+  expect((await fetch(`${url}/entered`)).status).toBe(401);
+  const response = await fetch(`${url}/entered`, options);
+  expect(response.status).toBe(200);
+  expect(response.headers.get('Cache-Control')).toContain('no-store');
+  const history = await response.json();
+  expect(history.userId).toBe(account);
+  expect(history.foods).toHaveLength(22);
+  expect(history.foods.filter((food: { id: number }) => food.id === older.id)).toEqual([older]);
+  const ids = history.foods.map((food: { id: number }) => food.id);
+  expect(ids).not.toContain(unlogged.id);
+  expect(ids).not.toContain(hidden.id);
+  expect(await (await fetch(`${url}/entered`, { headers: { Authorization: `Bearer ${otherToken}` } })).json())
+    .toEqual({ userId: other, foods: [] });
+});
+
 it('refuses to save an external food without a signed-in caller', async () => {
   const missing = await postSave(null, oats);
   expect(missing.status).toBe(401);

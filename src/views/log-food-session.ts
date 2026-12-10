@@ -2,6 +2,8 @@ import { foods as foodsApi, meals, recipes as recipesApi } from '../api';
 import { navigate } from '../router';
 import { state } from '../state';
 import { mountFoodSearch, mountSavedFoodList } from '../food-search-session';
+import { watchEnteredFoodCache } from '../entered-food-cache';
+import { isGuestMode } from '../local-db';
 import { mountMealAddSession } from './meal-add-session';
 import { mountLogFoodFormSession } from './log-food-form-session';
 import { mountRecipeList } from './recipe-list-session';
@@ -39,7 +41,10 @@ export function mountLogFood(root: HTMLElement, date: string, mealType: MealType
       disposeScanner?.();
     },
   });
-  const isLive = () => isMounted() && window.location.hash === routeHash;
+  const accountId = state.user?.id;
+  const guest = isGuestMode();
+  const isLive = () => isMounted() && window.location.hash === routeHash &&
+    state.user?.id === accountId && isGuestMode() === guest;
   if (!isLive()) return dispose;
 
   function on<K extends keyof HTMLElementEventMap>(element: Element | null, type: K, handler: (event: HTMLElementEventMap[K]) => void) {
@@ -55,6 +60,7 @@ export function mountLogFood(root: HTMLElement, date: string, mealType: MealType
     kind: 'meal',
     isParentLive: isLive,
     foods: foodsApi,
+    findEnteredFoods: foodsApi.entered,
     onSelect: showAddModal,
     onQueryInput: () => {
       if (!isLive()) return;
@@ -69,6 +75,8 @@ export function mountLogFood(root: HTMLElement, date: string, mealType: MealType
     },
   });
   disposeSearch = session.dispose;
+  watchEnteredFoodCache(session.refreshEnteredFoods, signal);
+  if (!guest && accountId !== undefined) void foodsApi.refreshEntered();
 
   // Back button
   on(find('back-btn'), 'click', () => navigate('#/'));
@@ -101,6 +109,7 @@ export function mountLogFood(root: HTMLElement, date: string, mealType: MealType
       if (isLive()) {
         addedEntries++;
         find('log-food-count').textContent = `${addedEntries} ${addedEntries === 1 ? 'entry' : 'entries'} added`;
+        if (guest) session.refreshEnteredFoods();
       }
     } catch (error) {
       if (finishing && isLive()) failedWritesWhileFinishing.set(key, failureMessage);

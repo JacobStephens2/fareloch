@@ -2,6 +2,8 @@ import { Capacitor } from '@capacitor/core';
 import type { User, Food, ExternalFood, MealLog, Recipe, RecipeIngredient, WeightLog, WeightLogInput } from './types';
 import type { DailyCheckKey } from '../server/src/daily-checks';
 import type { WeightHistory } from '../server/src/weight-measurement';
+import { readEnteredFoodCache, refreshEnteredFoodCache } from './entered-food-cache';
+import { state } from './state';
 import {
   isGuestMode,
   clearGuestData,
@@ -156,11 +158,38 @@ export const auth = {
     }),
 };
 
+function signedInAccount() {
+  return isGuestMode() ? undefined : state.user?.id;
+}
+
+function refreshEnteredFoods(userId: number) {
+  return refreshEnteredFoodCache(userId, () => requestNoAuthRedirect('/foods/entered', { cache: 'no-store' }));
+}
+
+async function refreshAfterMealChange<T>(write: Promise<T>): Promise<T> {
+  const userId = signedInAccount();
+  const saved = await write;
+  if (userId !== undefined && userId === signedInAccount()) void refreshEnteredFoods(userId);
+  return saved;
+}
+
 // Foods
 // Search and barcode hit the server, including when the caller is not signed in.
 // Saving an external food on the server requires a signed-in caller.
 // Guest mode stores that save on this device, and uses local-db for recent, custom, create, and delete.
 export const foods = {
+  entered: (q: string): Food[] => {
+    const query = q.toLowerCase();
+    const userId = signedInAccount();
+    const entered = userId !== undefined ? readEnteredFoodCache(userId) : isGuestMode() ? localFoods.entered() : [];
+    return entered.filter(food => food.name.toLowerCase().includes(query) || food.brand?.toLowerCase().includes(query));
+  },
+
+  refreshEntered: async () => {
+    const userId = signedInAccount();
+    if (userId !== undefined) await refreshEnteredFoods(userId);
+  },
+
   search: async (q: string, onSaved?: (foods: Food[]) => void): Promise<{ foods: Food[]; external: ExternalFood[] }> => {
     const guest = isGuestMode();
     const path = `/foods/search?q=${encodeURIComponent(q)}`;
@@ -277,10 +306,10 @@ export const meals = {
   }) =>
     isGuestMode()
       ? localMeals.log(data)
-      : request<{ meal: MealLog }>('/meals', {
+      : refreshAfterMealChange(request<{ meal: MealLog }>('/meals', {
           method: 'POST',
           body: JSON.stringify(data),
-        }),
+        })),
 
   quickLog: (data: {
     date: string;
@@ -293,29 +322,31 @@ export const meals = {
   }) =>
     isGuestMode()
       ? localMeals.quickLog(data)
-      : request<{ meal: MealLog }>('/meals/quick', {
+      : refreshAfterMealChange(request<{ meal: MealLog }>('/meals/quick', {
           method: 'POST',
           body: JSON.stringify(data),
-        }),
+        })),
 
   update: (id: number, data: { servings?: number; mealType?: string; calories?: number; carbsG?: number; proteinG?: number; fatG?: number }) =>
     isGuestMode()
       ? localMeals.update(id, data)
-      : request<{ meal: MealLog }>(`/meals/${id}`, {
+      : refreshAfterMealChange(request<{ meal: MealLog }>(`/meals/${id}`, {
           method: 'PUT',
           body: JSON.stringify(data),
-        }),
+        })),
 
   delete: (id: number) =>
-    isGuestMode() ? localMeals.delete(id) : request<{ success: boolean }>(`/meals/${id}`, { method: 'DELETE' }),
+    isGuestMode()
+      ? localMeals.delete(id)
+      : refreshAfterMealChange(request<{ success: boolean }>(`/meals/${id}`, { method: 'DELETE' })),
 
   copy: (fromDate: string, toDate: string) =>
     isGuestMode()
       ? localMeals.copy(fromDate, toDate)
-      : request<{ copied: number }>('/meals/copy', {
+      : refreshAfterMealChange(request<{ copied: number }>('/meals/copy', {
           method: 'POST',
           body: JSON.stringify({ fromDate, toDate }),
-        }),
+        })),
 };
 
 // Recipes
