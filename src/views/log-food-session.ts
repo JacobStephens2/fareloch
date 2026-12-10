@@ -240,5 +240,6 @@ export function mountLogFood(root: HTMLElement, date: string, mealType: MealType
   }
 
   session.setActive(true);
+  find<HTMLInputElement>('food-search').focus();
   return dispose;
 }

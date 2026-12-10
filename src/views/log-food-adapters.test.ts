@@ -32,6 +32,11 @@ afterEach(() => {
 
 const settle = () => vi.advanceTimersByTimeAsync(0);
 
+it('focuses Search foods when entering Log Food', () => {
+  go('/log?date=2026-04-01&meal=lunch');
+  expect(document.activeElement?.id).toBe('food-search');
+});
+
 it('Done reports a rejected pending quick-log', async () => {
   setGuestMode(false);
   const pending = deferred<Response>();
