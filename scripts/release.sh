@@ -145,7 +145,7 @@ AAB=android/app/build/outputs/bundle/release/app-release.aab
 
 CERT="$("$BT/apksigner" verify --print-certs "$APK" | sed -nE 's/^Signer #1 certificate SHA-256 digest: //p')"
 [[ "$CERT" == "$EXPECTED_CERT" ]] || { echo "unexpected signing cert: $CERT" >&2; exit 1; }
-BADGING="$("$BT/aapt2" dump badging "$APK" | head -1)"
+BADGING="$("$BT/aapt2" dump badging "$APK" | sed -n 1p)"
 grep -q "versionCode='$CODE'" <<<"$BADGING" && grep -q "versionName='$VERSION'" <<<"$BADGING" \
   || { echo "APK version mismatch: $BADGING" >&2; exit 1; }
 "$JAVA_HOME/bin/jarsigner" -verify "$AAB" >/dev/null \
