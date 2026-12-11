@@ -101,8 +101,9 @@ try {
     assert(!await page.getByLabel('Servings', { exact: true }).isVisible(), 'Quick Log must leave the meal-add form closed');
     await page.getByRole('button', { name: 'Done' }).tap();
     const loggedRecipe = page.getByText(names[0], { exact: true });
-    await loggedRecipe.waitFor();
     const loggedRow = page.locator('.meal-item').filter({ has: loggedRecipe });
+    // The recipe name is already visible in Log Food while the Dashboard loads.
+    await loggedRow.waitFor();
     assert.equal(await loggedRow.getByText('280', { exact: true }).count(), 1, 'The dashboard must show one serving of the recipe');
     assert.deepEqual(errors, []);
     console.log(`PASS ${width}px: rows open the editor and meal-add form, and Quick Log adds one serving`);
