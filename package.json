@@ -11,6 +11,7 @@
     "dev": "vite",
     "test": "vitest run",
     "test:dashboard-summary": "node scripts/test-dashboard-summary.mjs",
+    "test:recipe-list-ui": "node scripts/test-recipe-list-ui.mjs",
     "test:weight-ui": "node scripts/test-weight-ui.mjs",
     "test:android-upgrade": "node scripts/test-android-upgrade.mjs",
     "test:server-start": "node scripts/test-server-start.mjs",
