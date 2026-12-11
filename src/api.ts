@@ -3,6 +3,7 @@ import type { User, Food, ExternalFood, MealLog, Recipe, RecipeIngredient, Weigh
 import type { DailyCheckKey } from '../server/src/daily-checks';
 import type { WeightHistory } from '../server/src/weight-measurement';
 import { readEnteredFoodCache, refreshEnteredFoodCache } from './entered-food-cache';
+import { loadRecipeSearchCache, readRecipeSearchCache, updateRecipeSearchCache, type RecipeList } from './recipe-search-cache';
 import { state } from './state';
 import {
   isGuestMode,
@@ -349,9 +350,73 @@ export const meals = {
         })),
 };
 
+function captureRecipeAccount() {
+  const userId = signedInAccount();
+  const token = getToken();
+  return { userId, isCurrent: () => userId === signedInAccount() && token === getToken() };
+}
+
+async function readSignedInRecipes(load: () => Promise<RecipeList>, isViewCurrent = () => true) {
+  const { userId, isCurrent } = captureRecipeAccount();
+  if (userId === undefined) return load();
+  const canPublish = () => isCurrent() && isViewCurrent();
+  try {
+    return await loadRecipeSearchCache(userId, load, canPublish);
+  } catch (error) {
+    if (error instanceof TypeError && canPublish()) {
+      const recipes = readRecipeSearchCache(userId);
+      if (recipes) return { userId, recipes };
+    }
+    throw error;
+  }
+}
+
+async function refreshSavedRecipes(signal?: AbortSignal, isViewCurrent?: () => boolean) {
+  try {
+    await readSignedInRecipes(() => requestNoAuthRedirect<RecipeList>('/recipes', { cache: 'no-store', signal }), isViewCurrent);
+  } catch {
+    // Keep the last available snapshot during offline use.
+  }
+}
+
+async function writeRecipe<T extends { summary?: Recipe; userId?: number; success?: boolean }>(
+  path: string, options: RequestInit, deletedId?: number,
+): Promise<T> {
+  const { userId, isCurrent } = captureRecipeAccount();
+  const saved = await request<T>(userId === undefined ? path : `${path}?includeSummary=true`, options);
+  if (userId === undefined || !isCurrent() || saved.success === false ||
+    (saved.userId !== undefined && saved.userId !== userId)) return saved;
+
+  if (saved.summary) updateRecipeSearchCache(userId, saved.summary.id, saved.summary);
+  else if (deletedId !== undefined && saved.userId === userId) updateRecipeSearchCache(userId, deletedId);
+  // Reconcile the complete list after writes, including responses from older API versions.
+  void refreshSavedRecipes();
+  return saved;
+}
+
 // Recipes
 export const recipes = {
-  list: () => (isGuestMode() ? localRecipes.list() : request<{ recipes: Recipe[] }>('/recipes')),
+  savedMatches(query: string): Recipe[] {
+    const name = query.trim().toLowerCase();
+    if (!name) return [];
+    const matchesName = (candidate: string) => candidate.toLowerCase().includes(name);
+    if (!isGuestMode()) {
+      const userId = signedInAccount();
+      const cached = userId === undefined ? undefined : readRecipeSearchCache(userId);
+      return cached?.filter(recipe => matchesName(recipe.name)) ?? [];
+    }
+    try {
+      return localRecipes.findByName(matchesName);
+    } catch {
+      // An unavailable Guest Recipe store should not interrupt Food search.
+      return [];
+    }
+  },
+
+  refreshSaved: refreshSavedRecipes,
+
+  list: (isViewCurrent?: () => boolean) => isGuestMode() ? localRecipes.list()
+    : readSignedInRecipes(() => request<RecipeList>('/recipes', { cache: 'no-store' }), isViewCurrent),
 
   get: (id: number) =>
     isGuestMode()
@@ -370,7 +435,7 @@ export const recipes = {
   }) =>
     isGuestMode()
       ? localRecipes.create(data)
-      : request<{ recipe: { id: number } }>('/recipes', {
+      : writeRecipe<{ recipe: { id: number }; summary?: Recipe }>('/recipes', {
           method: 'POST',
           body: JSON.stringify(data),
         }),
@@ -390,18 +455,19 @@ export const recipes = {
   ) =>
     isGuestMode()
       ? localRecipes.update(id, data)
-      : request<{ success: boolean }>(`/recipes/${id}`, {
+      : writeRecipe<{ success: boolean; summary?: Recipe }>(`/recipes/${id}`, {
           method: 'PUT',
           body: JSON.stringify(data),
         }),
 
   delete: (id: number) =>
-    isGuestMode() ? localRecipes.delete(id) : request<{ success: boolean }>(`/recipes/${id}`, { method: 'DELETE' }),
+    isGuestMode() ? localRecipes.delete(id)
+      : writeRecipe<{ success: boolean; userId?: number }>(`/recipes/${id}`, { method: 'DELETE' }, id),
 
   copy: (id: number) =>
     isGuestMode()
       ? localRecipes.copy(id)
-      : request<{ recipe: { id: number } }>(`/recipes/${id}/copy`, { method: 'POST' }),
+      : writeRecipe<{ recipe: { id: number }; summary?: Recipe }>(`/recipes/${id}/copy`, { method: 'POST' }),
 };
 
 // Daily checks

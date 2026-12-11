@@ -630,12 +630,16 @@ export const localMeals = {
   },
 };
 
+function guestRecipeSummaries(matchesName: (name: string) => boolean): Recipe[] {
+  const state = loadRecipeState();
+  return state.recipes.filter(recipe => matchesName(recipe.name)).map(recipe => withNutrition(state, recipe));
+}
+
 // Recipes
 export const localRecipes = {
-  list: async (): Promise<{ recipes: Recipe[] }> => {
-    const state = loadRecipeState();
-    return { recipes: state.recipes.map(recipe => withNutrition(state, recipe)) };
-  },
+  list: async (): Promise<{ recipes: Recipe[] }> => ({ recipes: guestRecipeSummaries(() => true) }),
+
+  findByName: guestRecipeSummaries,
 
   get: async (id: number): Promise<{ recipe: Recipe; ingredients: RecipeIngredient[] }> => {
     const state = loadRecipeState();

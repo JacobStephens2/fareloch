@@ -27,7 +27,7 @@ type Operation = 'external' | 'custom' | 'food' | 'recipe' | 'quick';
 
 vi.mock('../api', () => ({
   foods: { search: vi.fn(), recent: vi.fn(), custom: vi.fn(), saveExternal: vi.fn(), barcode: vi.fn(), create: vi.fn() },
-  recipes: { list: vi.fn() },
+  recipes: { list: vi.fn(), savedMatches: () => [], refreshSaved: vi.fn() },
   meals: { log: vi.fn(), quickLog: vi.fn() },
 }));
 

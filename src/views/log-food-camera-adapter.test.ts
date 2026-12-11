@@ -4,7 +4,11 @@ import { logFoodView } from './log-food';
 import { go, click } from '../test/recipe-editor-fixtures';
 import { deferred } from '../test/food-search-fixtures';
 
-vi.mock('../api', () => ({ foods: { recent: vi.fn().mockResolvedValue({ foods: [] }) }, meals: {}, recipes: {} }));
+vi.mock('../api', () => ({
+  foods: { recent: vi.fn().mockResolvedValue({ foods: [] }) },
+  meals: {},
+  recipes: { savedMatches: () => [] },
+}));
 afterEach(() => { vi.restoreAllMocks(); vi.unstubAllGlobals(); });
 
 it('releases a real adapter stream when aspect ratio constraints reject after departure', async () => {
