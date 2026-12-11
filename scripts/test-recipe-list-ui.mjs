@@ -50,14 +50,23 @@ try {
         const title = page.getByText(name, { exact: true });
         const row = page.locator('.food-item').filter({ has: title });
         const label = `${view} at ${width}px (${name})`;
-        const visibleName = await title.evaluate(element => {
+        const titleFitsWithinBounds = await title.evaluate(element => {
           const bounds = element.getBoundingClientRect();
           const range = document.createRange();
           range.selectNodeContents(element);
-          return [...range.getClientRects()].every(rect =>
-            rect.left >= bounds.left - 1 && rect.right <= bounds.right + 1);
+          const fragments = [...range.getClientRects()];
+          return fragments.length > 0 && fragments.every(rect =>
+            rect.left >= bounds.left - 1 && rect.right <= bounds.right + 1 &&
+            rect.top >= bounds.top - 1 && rect.bottom <= bounds.bottom + 1);
         });
-        assert(visibleName, `${label}: full title must fit without clipping`);
+        assert(titleFitsWithinBounds, `${label}: full title must fit without clipping`);
+
+        if (width === 320) {
+          const titleBox = await title.boundingBox();
+          const chipsBox = await row.locator('.food-item-macros').boundingBox();
+          assert(chipsBox && chipsBox.y >= titleBox.y + titleBox.height,
+            `${label}: nutrition chips must move below the title when space is tight`);
+        }
 
         const rowBox = await row.boundingBox();
         for (const text of ['Manual macros · 2 bowls', '280', '24c', '18p', '12f']) {
