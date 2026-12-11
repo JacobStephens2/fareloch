@@ -14,3 +14,6 @@ server/node_modules/
 /favicon.png
 /logo.svg
 /app-icons/
+
+# Android release outputs from scripts/release.sh (build host)
+release-artifacts/
