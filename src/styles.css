@@ -1006,6 +1006,30 @@ input, button, select, textarea {
   flex-shrink: 0;
 }
 
+.recipe-item-content {
+  display: flex;
+  flex: 1;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 10px;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.recipe-item .food-item-info {
+  flex-basis: 14rem;
+}
+
+.recipe-item .food-item-name {
+  white-space: normal;
+  overflow: visible;
+}
+
+.recipe-item .food-item-macros {
+  flex-wrap: wrap;
+  max-width: 100%;
+}
+
 .section-label {
   font-size: 0.75rem;
   font-weight: 700;

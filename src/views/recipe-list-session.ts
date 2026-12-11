@@ -27,7 +27,9 @@ export function mountRecipeList(host: HTMLElement, { kind, read, onSelect, onQui
       host.replaceChildren();
       for (const recipe of recipes) {
         const row = document.createElement('div');
-        row.className = 'food-item';
+        row.className = 'food-item recipe-item';
+        const content = document.createElement('div');
+        content.className = 'recipe-item-content';
         const info = document.createElement('div');
         info.className = 'food-item-info';
         const servings = `${recipe.total_servings} ${recipe.serving_unit || 'serving'}${recipe.total_servings !== 1 ? 's' : ''}`;
@@ -43,7 +45,8 @@ export function mountRecipeList(host: HTMLElement, { kind, read, onSelect, onQui
           textSpan('macro-chip chip-protein', `${recipe.perServing.proteinG}p`),
           textSpan('macro-chip chip-fat', `${recipe.perServing.fatG}f`),
         );
-        row.append(info, macros);
+        content.append(info, macros);
+        row.append(content);
         const isCurrent = () => isLive() && host.contains(row);
         row.addEventListener('click', () => {
           if (isCurrent()) onSelect(recipe);

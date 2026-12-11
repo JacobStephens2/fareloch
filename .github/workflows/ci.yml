@@ -46,6 +46,9 @@ jobs:
       - name: Test dashboard summary
         run: npm run test:dashboard-summary
 
+      - name: Test recipe list layout and controls
+        run: npm run test:recipe-list-ui
+
       - name: Test Weight history controls
         run: npm run test:weight-ui
 
