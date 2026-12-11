@@ -50,6 +50,20 @@ it('reads once, shows the higher ID first without dates, and keeps Per-serving n
   expect(session.onSelect).toHaveBeenCalledExactlyOnceWith(recipe);
 });
 
+it.each(['immediately', 'after observer delivery'] as const)('a removed sort control stays inert when reinserted %s', async reinsertion => {
+  const session = mount();
+  session.resolve({ recipes: [{ ...recipe, id: 1, name: 'Apple' }, { ...recipe, id: 2, name: 'Zucchini' }] });
+  await settle();
+  const sort = host.querySelector('select')!;
+  const field = sort.parentElement!;
+  sort.remove();
+  if (reinsertion === 'after observer delivery') await settle();
+  field.append(sort);
+  sort.selectedIndex = [...sort.options].findIndex(option => option.textContent === 'Name (A–Z)');
+  sort.dispatchEvent(new Event('change', { bubbles: true }));
+  expect([...host.querySelectorAll('.food-item-name')].map(row => row.textContent)).toEqual(['Zucchini', 'Apple']);
+});
+
 it.each(['manage', 'meal'] as const)('%s renders returned names, serving labels and Macros as text', async kind => {
   const session = mount(kind);
   const returned: Recipe = JSON.parse(JSON.stringify({

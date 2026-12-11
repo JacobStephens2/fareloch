@@ -4,7 +4,7 @@ import { textSpan } from './food-search-text';
 import { createMountedLifetime } from '../mounted-lifetime';
 import { appendQuickLogButton } from './quick-log-button';
 
-const recipeNames = new Intl.Collator(undefined, { sensitivity: 'base' });
+const recipeNameCollator = new Intl.Collator(undefined, { sensitivity: 'base' });
 
 function recipeAddedAt(createdAt: Recipe['created_at']): number {
   if (!createdAt) return -Infinity;
@@ -71,7 +71,7 @@ export function mountRecipeList(host: HTMLElement, { kind, read, onSelect, onQui
 
       function orderRows(byName: boolean) {
         rows.sort((a, b) => {
-          const nameOrder = byName ? recipeNames.compare(a.recipe.name, b.recipe.name) : 0;
+          const nameOrder = byName ? recipeNameCollator.compare(a.recipe.name, b.recipe.name) : 0;
           if (nameOrder) return nameOrder;
           return a.addedAt === b.addedAt ? b.recipe.id - a.recipe.id : b.addedAt - a.addedAt;
         });
@@ -89,10 +89,12 @@ export function mountRecipeList(host: HTMLElement, { kind, read, onSelect, onQui
           </select>
         `;
         const sort = field.querySelector('select')!;
-        sort.addEventListener('change', () => {
-          if (isLive() && host.contains(sort)) orderRows(sort.value === 'name');
-        }, { signal });
         host.append(field);
+        const sortLifetime = createMountedLifetime(field, { ownedNodes: [sort] });
+        signal.addEventListener('abort', sortLifetime.dispose, { once: true });
+        sort.addEventListener('change', () => {
+          if (isLive() && sortLifetime.isLive()) orderRows(sort.value === 'name');
+        }, { signal: sortLifetime.signal });
       }
       orderRows(false);
     } catch {

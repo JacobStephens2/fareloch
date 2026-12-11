@@ -57,6 +57,13 @@ afterEach(() => {
 });
 
 const settle = () => vi.advanceTimersByTimeAsync(0);
+const displayedRecipeNames = () => [...document.querySelectorAll('.food-item-name')].map(el => el.textContent);
+
+async function openRecipeList(kind: 'manage' | 'meal') {
+  go(kind === 'manage' ? '/recipes' : '/log');
+  if (kind === 'meal') click('[data-tab="recipes"]');
+  await settle();
+}
 
 it('a late read cannot change the departed Recipes list', async () => {
   const pending = deferred<Awaited<ReturnType<typeof recipes.list>>>();
@@ -247,18 +254,14 @@ it.each(['manage', 'meal'] as const)('guest %s reads real Recipe storage without
     name: 'Guest list recipe', totalServings: 2, servingUnit: 'bowl', ingredients: [],
     manualCalories: 202, manualCarbsG: 20.2, manualProteinG: 10.2, manualFatG: 8.2,
   });
-  go(kind === 'manage' ? '/recipes' : '/log');
-  if (kind === 'meal') click('[data-tab="recipes"]');
-  await settle();
+  await openRecipeList(kind);
   expect(document.querySelector('.food-item-name')!.textContent).toBe('Guest list recipe');
   expect(document.querySelector('.chip-calories')!.textContent).toBe('101');
   expect(network).not.toHaveBeenCalled();
 });
 
 it.each(['manage', 'meal'] as const)('signed-in %s reads once with existing request credentials', async kind => {
-  go(kind === 'manage' ? '/recipes' : '/log');
-  if (kind === 'meal') click('[data-tab="recipes"]');
-  await settle();
+  await openRecipeList(kind);
   const requests = vi.mocked(fetch).mock.calls.filter(([url]) => String(url) === '/api/recipes');
   expect(requests).toHaveLength(1);
   const [, options] = requests[0];
@@ -275,10 +278,8 @@ it.each(['manage', 'meal'] as const)('signed-in %s opens newest first, with dete
     { ...recipe, id: 50, name: 'Dumplings' },
     { ...recipe, id: 20, name: 'Zucchini pasta', created_at: '2026-11-13 12:00:00' },
   ];
-  go(kind === 'manage' ? '/recipes' : '/log');
-  if (kind === 'meal') click('[data-tab="recipes"]');
-  await settle();
-  expect([...document.querySelectorAll('.food-item-name')].map(el => el.textContent)).toEqual([
+  await openRecipeList(kind);
+  expect(displayedRecipeNames()).toEqual([
     'Zucchini pasta', 'Corn salad', 'Apple crumble', 'Bean soup', 'Dumplings',
   ]);
 });
@@ -292,10 +293,8 @@ it.each(['manage', 'meal'] as const)('guest %s orders legacy, edited and copied 
   await recipes.create({ name: 'Zucchini pasta', totalServings: 2, ingredients: [] });
   await recipes.update(2, { name: 'Avocado oat bowl' });
   await recipes.copy(2);
-  go(kind === 'manage' ? '/recipes' : '/log');
-  if (kind === 'meal') click('[data-tab="recipes"]');
-  await settle();
-  expect([...document.querySelectorAll('.food-item-name')].map(el => el.textContent)).toEqual([
+  await openRecipeList(kind);
+  expect(displayedRecipeNames()).toEqual([
     'Avocado oat bowl (Copy)', 'Zucchini pasta', 'Apple crumble', 'Avocado oat bowl',
   ]);
 });
@@ -306,25 +305,26 @@ it('Recipes sorts by name, can switch back, and resets to Recently added on the 
     { ...recipe, id: 2, name: 'Bean soup' },
     { ...recipe, id: 3, name: 'Zucchini pasta' },
   ];
-  const names = () => [...document.querySelectorAll('.food-item-name')].map(el => el.textContent);
-  go('/recipes');
-  await settle();
-  expect(names()).toEqual(['Zucchini pasta', 'Bean soup', 'alma salad']);
-  const sort = document.querySelector<HTMLSelectElement>('select#recipe-sort')!;
-  expect(sort.labels?.[0]?.textContent).toBe('Sort by');
+  const sortControl = () => [...document.querySelectorAll('label')]
+    .find(label => label.textContent === 'Sort by')!.control as HTMLSelectElement;
+
+  await openRecipeList('manage');
+  expect(displayedRecipeNames()).toEqual(['Zucchini pasta', 'Bean soup', 'alma salad']);
+  const sort = sortControl();
+  function chooseSort(label: string) {
+    sort.selectedIndex = [...sort.options].findIndex(option => option.textContent === label);
+    expect(sort.options[sort.selectedIndex]?.textContent).toBe(label);
+    sort.dispatchEvent(new Event('change', { bubbles: true }));
+  }
+
   expect(sort.selectedOptions[0].textContent).toBe('Recently added');
-  sort.value = 'name';
-  sort.dispatchEvent(new Event('change', { bubbles: true }));
-  expect(sort.selectedOptions[0].textContent).toBe('Name (A–Z)');
-  expect(names()).toEqual(['alma salad', 'Bean soup', 'Zucchini pasta']);
-  sort.value = 'recent';
-  sort.dispatchEvent(new Event('change', { bubbles: true }));
-  expect(names()).toEqual(['Zucchini pasta', 'Bean soup', 'alma salad']);
-  sort.value = 'name';
-  sort.dispatchEvent(new Event('change', { bubbles: true }));
+  chooseSort('Name (A–Z)');
+  expect(displayedRecipeNames()).toEqual(['alma salad', 'Bean soup', 'Zucchini pasta']);
+  chooseSort('Recently added');
+  expect(displayedRecipeNames()).toEqual(['Zucchini pasta', 'Bean soup', 'alma salad']);
+  chooseSort('Name (A–Z)');
   go('/other');
-  go('/recipes');
-  await settle();
-  expect(names()).toEqual(['Zucchini pasta', 'Bean soup', 'alma salad']);
-  expect(document.querySelector<HTMLSelectElement>('#recipe-sort')!.selectedOptions[0].textContent).toBe('Recently added');
+  await openRecipeList('manage');
+  expect(displayedRecipeNames()).toEqual(['Zucchini pasta', 'Bean soup', 'alma salad']);
+  expect(sortControl().selectedOptions[0].textContent).toBe('Recently added');
 });
