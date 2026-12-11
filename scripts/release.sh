@@ -64,32 +64,37 @@ else
   [[ "$(printf '%s\n%s\n' "$OLD_VERSION" "$VERSION" | sort -V | tail -1)" == "$VERSION" ]] \
     || die "$VERSION is not newer than $OLD_VERSION"
 
-  step "Bumping $OLD_VERSION -> $VERSION (versionCode $NEW_CODE)"
   BRANCH="release-$VERSION"
-  git switch -q -c "$BRANCH"
-  npm version "$VERSION" --no-git-tag-version --allow-same-version >/dev/null
-  perl -0pi -e "s/versionCode\s+\d+/versionCode $NEW_CODE/; s/versionName\s+\"[^\"]*\"/versionName \"$VERSION\"/" \
-    android/app/build.gradle
-  git add package.json package-lock.json android/app/build.gradle
-  git commit -q -m "Release Fareloch Android $VERSION"
-  git push -q -u origin "$BRANCH"
+  PR_URL="$(gh pr list -R "$REPO" --head "$BRANCH" --state open --json url -q '.[0].url')"
+  if [[ -n "$PR_URL" ]]; then
+    step "Resuming with open release PR $PR_URL"
+  else
+    step "Bumping $OLD_VERSION -> $VERSION (versionCode $NEW_CODE)"
+    git switch -q -c "$BRANCH"
+    npm version "$VERSION" --no-git-tag-version --allow-same-version >/dev/null
+    perl -0pi -e "s/versionCode\s+\d+/versionCode $NEW_CODE/; s/versionName\s+\"[^\"]*\"/versionName \"$VERSION\"/" \
+      android/app/build.gradle
+    git add package.json package-lock.json android/app/build.gradle
+    git commit -q -m "Release Fareloch Android $VERSION"
+    git push -q -u origin "$BRANCH"
+    git switch -q main
 
-  PR_URL="$(gh pr create -R "$REPO" --base main --head "$BRANCH" \
-    --title "Release Fareloch Android $VERSION" \
-    --body "Bumps the app to \`$VERSION\` (\`versionCode\` $NEW_CODE) for the Android release.")"
-  echo "$PR_URL"
+    PR_URL="$(gh pr create -R "$REPO" --base main --head "$BRANCH" \
+      --title "Release Fareloch Android $VERSION" \
+      --body "Bumps the app to \`$VERSION\` (\`versionCode\` $NEW_CODE) for the Android release.")"
+    echo "$PR_URL"
+  fi
 
   step "Waiting for CI on the release PR"
-  for _ in $(seq 1 24); do   # checks can take a moment to register
-    gh pr checks "$PR_URL" >/dev/null 2>&1 && break
-    gh pr checks "$PR_URL" 2>&1 | grep -q "no checks reported" || break
+  # Checks take a few seconds to register after a push; wait until some exist.
+  for _ in $(seq 1 36); do
+    [[ "$(gh pr view "$PR_URL" -R "$REPO" --json statusCheckRollup -q '.statusCheckRollup | length')" -gt 0 ]] && break
     sleep 5
   done
-  gh pr checks "$PR_URL" --watch --fail-fast || die "CI failed on $PR_URL"
+  gh pr checks "$PR_URL" -R "$REPO" --watch --fail-fast || die "CI failed on $PR_URL"
 
   step "Merging release PR"
-  gh pr merge "$PR_URL" --merge --delete-branch
-  git switch -q main
+  gh pr merge "$PR_URL" -R "$REPO" --merge --delete-branch
   git fetch -q origin
   git merge -q --ff-only origin/main
   git branch -q -D "$BRANCH" 2>/dev/null || true
