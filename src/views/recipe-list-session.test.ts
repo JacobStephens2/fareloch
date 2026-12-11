@@ -33,11 +33,11 @@ function mount(kind: 'manage' | 'meal' = 'manage', target = host) {
   return { ...pending, read, onSelect, dispose };
 }
 
-it('reads once, preserves returned order and Per-serving nutrition, and selects the captured Recipe', async () => {
+it('reads once, shows the higher ID first without dates, and keeps Per-serving nutrition and selection', async () => {
   const session = mount();
   expect(host.textContent).toBe('Loading...');
   const next = { ...recipe, id: 2, name: 'Second recipe' };
-  session.resolve({ recipes: [recipe, next] });
+  session.resolve({ recipes: [next, recipe] });
   await settle();
   expect(session.read).toHaveBeenCalledTimes(1);
   expect([...host.querySelectorAll('.food-item-name')].map(el => el.textContent)).toEqual(['Recipe bowl', 'Second recipe']);
