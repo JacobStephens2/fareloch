@@ -113,6 +113,25 @@ npx tsc
 sudo systemctl restart macros-api
 ```
 
+### Release (version bump + Android build + GitHub release)
+
+From a clean, up-to-date `main` on your workstation:
+
+```bash
+scripts/release.sh 1.6.0 --title "Short summary" --notes notes.md
+```
+
+The script bumps `package.json` and the Android `versionCode`/`versionName` in a
+`release-<version>` PR, waits for CI, merges it, and waits for the production
+deploy workflow. It then builds and verifies the signed APK and AAB on the build
+host (`~/repos/fareloch`, which holds `android/keystore.properties`) and publishes
+the GitHub release with `SHA256SUMS`. Without `--notes`, the "What's new" section
+lists the PRs merged since the previous tag. If a run fails partway, re-run it
+with the same version: once `main` is at that version, the bump step is skipped.
+
+Do not run `build:android` in `/var/www/fareloch.app`: it writes the Android build
+into `dist/`, which is the live web DocumentRoot.
+
 ### Android APK
 
 The web deploy serves from `fareloch.app`, so `API_BASE` defaults to the same-origin `/api`. Native Capacitor defaults to `https://fareloch.app/api`; `VITE_API_BASE` overrides either default. Always build the app with `build:android`, which selects Android mode to disable PWA generation and syncs the bundled assets:
