@@ -1030,6 +1030,13 @@ input, button, select, textarea {
   max-width: 100%;
 }
 
+button.recipe-item {
+  border: 0;
+  background: transparent;
+  color: inherit;
+  text-align: start;
+}
+
 .section-label {
   font-size: 0.75rem;
   font-weight: 700;

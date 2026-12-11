@@ -16,6 +16,29 @@ function recipeAddedAt(createdAt: Recipe['created_at']): number {
   return Number.isFinite(time) ? time : -Infinity;
 }
 
+export function renderRecipeRow(row: HTMLElement, recipe: Recipe) {
+  row.classList.add('food-item', 'recipe-item');
+  const content = document.createElement('span');
+  content.className = 'recipe-item-content';
+  const info = document.createElement('span');
+  info.className = 'food-item-info';
+  const servings = `${recipe.total_servings} ${recipe.serving_unit || 'serving'}${recipe.total_servings !== 1 ? 's' : ''}`;
+  const detail = recipe.manual_calories != null
+    ? 'Manual macros'
+    : `${recipe.ingredientCount} ingredient${recipe.ingredientCount !== 1 ? 's' : ''}`;
+  info.append(textSpan('food-item-name', recipe.name), textSpan('food-serving', `${detail} · ${servings}`));
+  const macros = document.createElement('span');
+  macros.className = 'food-item-macros';
+  macros.append(
+    textSpan('macro-chip chip-calories', String(recipe.perServing.calories)),
+    textSpan('macro-chip chip-carbs', `${recipe.perServing.carbsG}c`),
+    textSpan('macro-chip chip-protein', `${recipe.perServing.proteinG}p`),
+    textSpan('macro-chip chip-fat', `${recipe.perServing.fatG}f`),
+  );
+  content.append(info, macros);
+  row.append(content);
+}
+
 // Each connected, exclusively owned host gets one read and one permanent lifetime.
 export function mountRecipeList(host: HTMLElement, { kind, read, onSelect, onQuickLog, isParentLive = () => true }: {
   read: () => Promise<{ recipes: Recipe[] }>;
@@ -41,26 +64,7 @@ export function mountRecipeList(host: HTMLElement, { kind, read, onSelect, onQui
       host.replaceChildren();
       const rows = recipes.map(recipe => {
         const row = document.createElement('div');
-        row.className = 'food-item recipe-item';
-        const content = document.createElement('div');
-        content.className = 'recipe-item-content';
-        const info = document.createElement('div');
-        info.className = 'food-item-info';
-        const servings = `${recipe.total_servings} ${recipe.serving_unit || 'serving'}${recipe.total_servings !== 1 ? 's' : ''}`;
-        const detail = recipe.manual_calories != null
-          ? 'Manual macros'
-          : `${recipe.ingredientCount} ingredient${recipe.ingredientCount !== 1 ? 's' : ''}`;
-        info.append(textSpan('food-item-name', recipe.name), textSpan('food-serving', `${detail} · ${servings}`));
-        const macros = document.createElement('div');
-        macros.className = 'food-item-macros';
-        macros.append(
-          textSpan('macro-chip chip-calories', String(recipe.perServing.calories)),
-          textSpan('macro-chip chip-carbs', `${recipe.perServing.carbsG}c`),
-          textSpan('macro-chip chip-protein', `${recipe.perServing.proteinG}p`),
-          textSpan('macro-chip chip-fat', `${recipe.perServing.fatG}f`),
-        );
-        content.append(info, macros);
-        row.append(content);
+        renderRecipeRow(row, recipe);
         const isCurrent = () => isLive() && host.contains(row);
         row.addEventListener('click', () => {
           if (isCurrent()) onSelect(recipe);

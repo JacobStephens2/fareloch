@@ -3,6 +3,7 @@ import { navigate } from '../router';
 import { state } from '../state';
 import { mountFoodSearch, mountSavedFoodList } from '../food-search-session';
 import { watchEnteredFoodCache } from '../entered-food-cache';
+import { watchRecipeSearchCache } from '../recipe-search-cache';
 import { isGuestMode } from '../local-db';
 import { mountMealAddSession } from './meal-add-session';
 import { mountLogFoodFormSession } from './log-food-form-session';
@@ -61,6 +62,7 @@ export function mountLogFood(root: HTMLElement, date: string, mealType: MealType
     isParentLive: isLive,
     foods: foodsApi,
     findEnteredFoods: foodsApi.entered,
+    savedRecipes: { find: recipesApi.savedMatches, onSelect: showRecipeAddModal },
     onSelect: showAddModal,
     onQueryInput: () => {
       if (!isLive()) return;
@@ -76,7 +78,11 @@ export function mountLogFood(root: HTMLElement, date: string, mealType: MealType
   });
   disposeSearch = session.dispose;
   watchEnteredFoodCache(session.refreshEnteredFoods, signal);
-  if (!guest && accountId !== undefined) void foodsApi.refreshEntered();
+  if (!guest && accountId !== undefined) {
+    watchRecipeSearchCache(session.refreshRecipes, signal);
+    void foodsApi.refreshEntered();
+    void recipesApi.refreshSaved(signal, isLive);
+  }
 
   // Back button
   on(find('back-btn'), 'click', () => navigate('#/'));

@@ -2,7 +2,7 @@ import type Database from 'better-sqlite3';
 import { findVisibleFoodId, foodVisibleToCaller } from './food-storage.js';
 import { recipePerServing, roundMacros, type MacroRow, type Macros, type RecipeRow } from './nutrition.js';
 
-type RecipeId = string | number | bigint;
+export type RecipeId = string | number | bigint;
 
 interface RecipeInput {
   name?: string | null;
@@ -69,12 +69,19 @@ function perServingNutrition(db: Database.Database, userId: number, recipe: Stor
   };
 }
 
+function recipeSummary(db: Database.Database, userId: number, recipe: StoredRecipe) {
+  const { nutritionIngredientCount, perServing } = perServingNutrition(db, userId, recipe);
+  return { ...recipe, ingredientCount: nutritionIngredientCount, perServing: roundMacros(perServing, 'display') };
+}
+
+export function getRecipeSummary(db: Database.Database, userId: number, id: RecipeId) {
+  const recipe = findOwnedRecipe(db, userId, id);
+  return recipe ? recipeSummary(db, userId, recipe) : null;
+}
+
 export function listRecipes(db: Database.Database, userId: number) {
   const recipes = db.prepare<[number], StoredRecipe>('SELECT * FROM recipes WHERE user_id = ? ORDER BY name').all(userId);
-  return recipes.map(recipe => {
-    const { nutritionIngredientCount, perServing } = perServingNutrition(db, userId, recipe);
-    return { ...recipe, ingredientCount: nutritionIngredientCount, perServing: roundMacros(perServing, 'display') };
-  });
+  return recipes.map(recipe => recipeSummary(db, userId, recipe));
 }
 
 export function getRecipeDetail(db: Database.Database, userId: number, id: RecipeId) {

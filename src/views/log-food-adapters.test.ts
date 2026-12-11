@@ -3,7 +3,7 @@ import { foods, meals, recipes, setToken } from '../api';
 import { setGuestMode } from '../local-db';
 import { route, startRouter } from '../router';
 import { setState, state } from '../state';
-import type { User } from '../types';
+import type { Recipe, User } from '../types';
 import { deferred, externalFood, food } from '../test/food-search-fixtures';
 import { change, click, go } from '../test/recipe-editor-fixtures';
 import { logFoodView } from './log-food';
@@ -46,9 +46,131 @@ function signInAs(id: number): void {
   setState({ user });
 }
 
+const recipeSummary = (id: number, userId: number, name: string): Recipe => ({
+  id, user_id: userId, name, total_servings: 2, serving_unit: 'bowl',
+  manual_calories: 560, manual_carbs_g: null, manual_protein_g: null, manual_fat_g: null,
+  ingredientCount: 0, perServing: { calories: 280, carbsG: 0, proteinG: 0, fatG: 0 },
+});
+
+const searchRecipeNames = () => Array.from(
+  document.querySelectorAll('#tab-content .recipe-item .food-item-name'), row => row.textContent,
+);
+
 it('focuses Search foods when entering Log Food', () => {
   go('/log?date=2026-04-01&meal=lunch');
   expect(document.activeElement?.id).toBe('food-search');
+});
+
+it('finds a never-logged Guest Recipe by partial name and logs it while Food search is pending', async () => {
+  const { recipe } = await recipes.create({
+    name: 'Anabolic Oats', totalServings: 2, servingUnit: 'bowl', ingredients: [], manualCalories: 560,
+  });
+  const online = deferred<Response>();
+  const fetch = vi.fn(() => online.promise);
+  vi.stubGlobal('fetch', fetch);
+  go('/log?date=2026-04-01&meal=lunch');
+  change('food-search', '  BoLiC  ');
+  expect(fetch).not.toHaveBeenCalled();
+  const host = document.querySelector('#tab-content')!;
+  expect(host.querySelector('h4')?.textContent).toBe('Recipes');
+  expect(host.querySelector('.food-item-name')?.textContent).toBe('Anabolic Oats');
+
+  await vi.advanceTimersByTimeAsync(400);
+  expect(fetch).toHaveBeenCalled();
+  click('#tab-content .recipe-item');
+  expect(document.querySelector('#modal-food-name')?.textContent).toBe('Anabolic Oats');
+  change('servings-input', '1.5');
+  click('#add-food-btn');
+  await settle();
+  expect((await meals.getByDate('2026-04-01')).meals).toEqual([
+    expect.objectContaining({ meal_type: 'lunch', recipe_id: recipe.id, servings: 1.5, calories: 420 }),
+  ]);
+  expect(document.querySelector('#log-food-count')?.textContent).toBe('1 entry added');
+
+  online.reject(new Error('Food search is unavailable'));
+  await settle();
+  expect(host.querySelector('.food-item-name')?.textContent).toBe('Anabolic Oats');
+  click('#tab-content .recipe-item');
+  expect(document.querySelector('#food-detail-modal')?.classList.contains('hidden')).toBe(false);
+});
+
+it('publishes cold signed-in Recipe matches and keeps warmed matches available only to their account', async () => {
+  const coldList = deferred<Response>();
+  const obsoleteList = deferred<Response>();
+  const otherList = deferred<Response>();
+  const online = deferred<Response>();
+  let accountList = coldList.promise;
+  vi.stubGlobal('fetch', vi.fn(async (url: string, options: RequestInit) => {
+    if (url === '/api/recipes') {
+      const token = new Headers(options.headers).get('Authorization');
+      return token === 'Bearer account-71' ? accountList : otherList.promise;
+    }
+    if (url === '/api/foods/recent' || url === '/api/foods/entered') return Response.json({ foods: [] });
+    if (url.startsWith('/api/foods/search?')) return online.promise;
+    throw new Error(`Unexpected request: ${url}`);
+  }));
+  const search = () => {
+    go('/log?date=2026-04-01&meal=lunch');
+    change('food-search', 'OATS');
+  };
+  signInAs(71);
+  search();
+  await vi.advanceTimersByTimeAsync(400);
+  expect(searchRecipeNames()).toEqual([]);
+  coldList.resolve(Response.json({ recipes: [recipeSummary(7, 71, 'Private Oats')] }));
+  await settle();
+  expect(searchRecipeNames()).toEqual(['Private Oats']);
+
+  accountList = obsoleteList.promise;
+  go('/other');
+  search();
+  expect(searchRecipeNames()).toEqual(['Private Oats']);
+  const departed = document.querySelector('#tab-content')!;
+  go('/other');
+  signInAs(72);
+  search();
+  expect(searchRecipeNames()).toEqual([]);
+  obsoleteList.resolve(Response.json({ recipes: [recipeSummary(7, 71, 'Obsolete Private Oats')] }));
+  otherList.resolve(Response.json({ recipes: [recipeSummary(8, 72, 'Other Oats')] }));
+  await settle();
+  expect(searchRecipeNames()).toEqual(['Other Oats']);
+  expect(departed.textContent).not.toContain('Obsolete Private Oats');
+});
+
+it('shows signed-in Recipe saves and removes deleted matches before another Recipe list returns', async () => {
+  const list = deferred<Response>();
+  const updatedList = deferred<Response>();
+  const created = recipeSummary(7, 73, 'Anabolic Oats');
+  const renamed = { ...created, name: 'Blueberry Oats' };
+  const copied = { ...renamed, id: 8, name: 'Blueberry Oats (Copy)' };
+  signInAs(73);
+  vi.stubGlobal('fetch', vi.fn(async (input: string, options: RequestInit) => {
+    const url = input.split('?')[0];
+    if (url === '/api/recipes' && options.method === 'POST') return Response.json({ recipe: { id: 7 }, summary: created });
+    if (url === '/api/recipes/7' && options.method === 'PUT') return Response.json({ success: true, summary: renamed });
+    if (url === '/api/recipes/7/copy') return Response.json({ recipe: { id: 8 }, summary: copied });
+    if (url === '/api/recipes/7' && options.method === 'DELETE') return Response.json({ success: true, userId: 73 });
+    if (url === '/api/recipes') return options.signal ? list.promise : updatedList.promise;
+    if (url === '/api/foods/recent' || url === '/api/foods/entered') return Response.json({ foods: [] });
+    throw new Error(`Unexpected request: ${input}`);
+  }));
+  go('/log?date=2026-04-01&meal=lunch');
+  change('food-search', 'oats');
+  await recipes.create({ name: 'Anabolic Oats', totalServings: 2, ingredients: [], manualCalories: 560 });
+  expect(searchRecipeNames()).toEqual(['Anabolic Oats']);
+  await recipes.update(7, { name: 'Blueberry Oats' });
+  expect(searchRecipeNames()).toEqual(['Blueberry Oats']);
+  await recipes.copy(7);
+  expect(searchRecipeNames().sort()).toEqual(['Blueberry Oats', 'Blueberry Oats (Copy)']);
+  await recipes.delete(7);
+  expect(searchRecipeNames()).toEqual(['Blueberry Oats (Copy)']);
+
+  list.resolve(Response.json({ recipes: [] }));
+  await settle();
+  expect(searchRecipeNames()).toEqual(['Blueberry Oats (Copy)']);
+  updatedList.resolve(Response.json({ recipes: [copied] }));
+  await settle();
+  expect(searchRecipeNames()).toEqual(['Blueberry Oats (Copy)']);
 });
 
 it('shows Guest Entered Foods before searching online and keeps Saved and External Results below', async () => {

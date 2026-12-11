@@ -38,6 +38,19 @@ async function seedRecipe() {
   return { id: recipe.id, foodId: saved.id };
 }
 
+it('the Recipe editor searches matching Foods without offering saved Recipes as ingredients', async () => {
+  await foods.create(food('Rolled oats'));
+  await recipes.create({ name: 'Anabolic Oats', totalServings: 2, ingredients: [] });
+  vi.stubGlobal('fetch', vi.fn(async () => Response.json({ foods: [], external: [] })));
+
+  go('/recipes/new');
+  change('ing-search', 'OATS');
+  await vi.advanceTimersByTimeAsync(400);
+
+  const names = [...document.querySelectorAll('#ing-results .food-item-name')].map(row => row.textContent);
+  expect(names).toEqual(['Rolled oats']);
+});
+
 it('guest Recipe edit/save round trip retains ingredient identity, quantity and nutrition', async () => {
   const network = vi.fn();
   vi.stubGlobal('fetch', network);

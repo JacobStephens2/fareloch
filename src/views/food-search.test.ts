@@ -11,7 +11,7 @@ const scanner = vi.hoisted((): { code: string | null } => ({ code: '001234567890
 
 vi.mock('../api', () => ({
   foods: { search: vi.fn(), recent: vi.fn(), custom: vi.fn(), saveExternal: vi.fn(), barcode: vi.fn() },
-  recipes: { list: vi.fn(), get: vi.fn(), create: vi.fn() },
+  recipes: { list: vi.fn(), get: vi.fn(), create: vi.fn(), savedMatches: () => [] },
   meals: { log: vi.fn() },
 }));
 

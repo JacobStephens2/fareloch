@@ -100,6 +100,29 @@ it('maps successful creation, update and duplication to the existing response bo
   expect(read.body.recipe.name).toBe('Changed (Copy)');
 });
 
+it('returns caller-owned Recipe summaries when requested on a successful save', async () => {
+  const created = await request('POST', '?includeSummary=true', {
+    name: 'Anabolic Oats', totalServings: 2, manualCalories: 560,
+  });
+  expect(created.status).toBe(200);
+  const id = created.body.recipe.id;
+  expect(created.body.summary).toMatchObject({
+    id, user_id: 1, name: 'Anabolic Oats', perServing: { calories: 280 },
+  });
+  const updated = await request('PUT', `/${id}?includeSummary=true`, { name: 'Blueberry Oats', manualCalories: 600 });
+  expect(updated.body.summary).toMatchObject({ id, name: 'Blueberry Oats', perServing: { calories: 300 } });
+  const copied = await request('POST', `/${id}/copy?includeSummary=true`);
+  expect(copied.body.summary).toMatchObject({
+    id: copied.body.recipe.id, user_id: 1, name: 'Blueberry Oats (Copy)', perServing: { calories: 300 },
+  });
+  expect(await request('DELETE', `/${id}?includeSummary=true`)).toEqual({
+    status: 200, body: { success: true, userId: 1 },
+  });
+  const list = await request('GET');
+  expect(list.body.userId).toBe(1);
+  expect(list.body.recipes).toContainEqual(copied.body.summary);
+});
+
 it.each([{}, { name: '' }, { name: null }, { name: 0 }])('keeps missing-name validation for %j', async body => {
   const before = storedRecipes(getDb());
   expect(await request('POST', '', body)).toEqual({ status: 400, body: { error: 'Name is required' } });
