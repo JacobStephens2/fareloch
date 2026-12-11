@@ -33,11 +33,11 @@ function mount(kind: 'manage' | 'meal' = 'manage', target = host) {
   return { ...pending, read, onSelect, dispose };
 }
 
-it('reads once, preserves returned order and Per-serving nutrition, and selects the captured Recipe', async () => {
+it('reads once, shows the higher ID first without dates, and keeps Per-serving nutrition and selection', async () => {
   const session = mount();
   expect(host.textContent).toBe('Loading...');
   const next = { ...recipe, id: 2, name: 'Second recipe' };
-  session.resolve({ recipes: [recipe, next] });
+  session.resolve({ recipes: [next, recipe] });
   await settle();
   expect(session.read).toHaveBeenCalledTimes(1);
   expect([...host.querySelectorAll('.food-item-name')].map(el => el.textContent)).toEqual(['Recipe bowl', 'Second recipe']);
@@ -48,6 +48,20 @@ it('reads once, preserves returned order and Per-serving nutrition, and selects 
   ]);
   row.querySelector<HTMLElement>('.chip-carbs')!.click();
   expect(session.onSelect).toHaveBeenCalledExactlyOnceWith(recipe);
+});
+
+it.each(['immediately', 'after observer delivery'] as const)('a removed sort control stays inert when reinserted %s', async reinsertion => {
+  const session = mount();
+  session.resolve({ recipes: [{ ...recipe, id: 1, name: 'Apple' }, { ...recipe, id: 2, name: 'Zucchini' }] });
+  await settle();
+  const sort = host.querySelector('select')!;
+  const field = sort.parentElement!;
+  sort.remove();
+  if (reinsertion === 'after observer delivery') await settle();
+  field.append(sort);
+  sort.selectedIndex = [...sort.options].findIndex(option => option.textContent === 'Name (A–Z)');
+  sort.dispatchEvent(new Event('change', { bubbles: true }));
+  expect([...host.querySelectorAll('.food-item-name')].map(row => row.textContent)).toEqual(['Zucchini', 'Apple']);
 });
 
 it.each(['manage', 'meal'] as const)('%s renders returned names, serving labels and Macros as text', async kind => {

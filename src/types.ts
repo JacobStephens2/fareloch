@@ -86,6 +86,7 @@ export interface Recipe {
   id: number;
   user_id: number;
   name: string;
+  created_at?: string | null;
   total_servings: number;
   serving_unit: string;
   manual_calories: number | null;

@@ -1,7 +1,20 @@
 import type { Recipe } from '../types';
+import { isGuestMode } from '../local-db';
 import { textSpan } from './food-search-text';
 import { createMountedLifetime } from '../mounted-lifetime';
 import { appendQuickLogButton } from './quick-log-button';
+
+const recipeNameCollator = new Intl.Collator(undefined, { sensitivity: 'base' });
+
+function recipeAddedAt(createdAt: Recipe['created_at']): number {
+  if (!createdAt) return -Infinity;
+  // SQLite's datetime('now') returns UTC without a timezone suffix.
+  const timestamp = /^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}$/.test(createdAt)
+    ? `${createdAt.replace(' ', 'T')}Z`
+    : createdAt;
+  const time = Date.parse(timestamp);
+  return Number.isFinite(time) ? time : -Infinity;
+}
 
 // Each connected, exclusively owned host gets one read and one permanent lifetime.
 export function mountRecipeList(host: HTMLElement, { kind, read, onSelect, onQuickLog, isParentLive = () => true }: {
@@ -16,6 +29,7 @@ export function mountRecipeList(host: HTMLElement, { kind, read, onSelect, onQui
     if (!isLive()) return;
     host.innerHTML = '<div class="loading-spinner">Loading...</div>';
     try {
+      const guest = isGuestMode();
       const { recipes } = await read();
       if (!isLive()) return;
       if (!recipes.length) {
@@ -25,7 +39,7 @@ export function mountRecipeList(host: HTMLElement, { kind, read, onSelect, onQui
         return;
       }
       host.replaceChildren();
-      for (const recipe of recipes) {
+      const rows = recipes.map(recipe => {
         const row = document.createElement('div');
         row.className = 'food-item recipe-item';
         const content = document.createElement('div');
@@ -52,8 +66,37 @@ export function mountRecipeList(host: HTMLElement, { kind, read, onSelect, onQui
           if (isCurrent()) onSelect(recipe);
         }, { signal });
         if (onQuickLog) appendQuickLogButton(row, recipe.name, () => onQuickLog(recipe), isCurrent, signal);
-        host.append(row);
+        return { recipe, row, addedAt: guest ? -Infinity : recipeAddedAt(recipe.created_at) };
+      });
+
+      function orderRows(byName: boolean) {
+        rows.sort((a, b) => {
+          const nameOrder = byName ? recipeNameCollator.compare(a.recipe.name, b.recipe.name) : 0;
+          if (nameOrder) return nameOrder;
+          return a.addedAt === b.addedAt ? b.recipe.id - a.recipe.id : b.addedAt - a.addedAt;
+        });
+        host.append(...rows.map(({ row }) => row));
       }
+
+      if (kind === 'manage') {
+        const field = document.createElement('div');
+        field.className = 'form-group';
+        field.innerHTML = `
+          <label for="recipe-sort">Sort by</label>
+          <select id="recipe-sort">
+            <option value="recent">Recently added</option>
+            <option value="name">Name (A–Z)</option>
+          </select>
+        `;
+        const sort = field.querySelector('select')!;
+        host.append(field);
+        const sortLifetime = createMountedLifetime(field, { ownedNodes: [sort] });
+        signal.addEventListener('abort', sortLifetime.dispose, { once: true });
+        sort.addEventListener('change', () => {
+          if (isLive() && sortLifetime.isLive()) orderRows(sort.value === 'name');
+        }, { signal: sortLifetime.signal });
+      }
+      orderRows(false);
     } catch {
       if (isLive()) host.innerHTML = '<p class="form-error">Failed to load recipes</p>';
     }
