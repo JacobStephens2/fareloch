@@ -41,7 +41,7 @@ export default defineConfig(({ mode }) => ({
         runtimeCaching: [
           {
             urlPattern: ({ url }) => url.pathname.startsWith('/api/') &&
-              !['/api/auth/me', '/api/foods/entered'].includes(url.pathname),
+              !['/api/auth/me', '/api/foods/entered', '/api/recipes'].includes(url.pathname),
             handler: 'NetworkFirst',
             options: {
               cacheName: 'api-cache',

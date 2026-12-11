@@ -41,7 +41,7 @@ export function renderRecipeRow(row: HTMLElement, recipe: Recipe) {
 
 // Each connected, exclusively owned host gets one read and one permanent lifetime.
 export function mountRecipeList(host: HTMLElement, { kind, read, onSelect, onQuickLog, isParentLive = () => true }: {
-  read: () => Promise<{ recipes: Recipe[] }>;
+  read: (isViewCurrent: () => boolean) => Promise<{ recipes: Recipe[] }>;
   onSelect: (recipe: Recipe) => void;
   isParentLive?: () => boolean;
 } & ({ kind: 'manage'; onQuickLog?: never } | { kind: 'meal'; onQuickLog?: (recipe: Recipe) => Promise<void> })): () => void {
@@ -53,7 +53,7 @@ export function mountRecipeList(host: HTMLElement, { kind, read, onSelect, onQui
     host.innerHTML = '<div class="loading-spinner">Loading...</div>';
     try {
       const guest = isGuestMode();
-      const { recipes } = await read();
+      const { recipes } = await read(isLive);
       if (!isLive()) return;
       if (!recipes.length) {
         host.innerHTML = kind === 'manage'

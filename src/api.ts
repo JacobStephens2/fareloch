@@ -13,7 +13,6 @@ import {
   matchLocalFoods,
   localMeals,
   localRecipes,
-  guestRecipeSummaries,
   localWeight,
   localWorkoutDays,
   localDailyChecks,
@@ -390,13 +389,13 @@ export const recipes = {
   savedMatches(query: string): Recipe[] {
     const name = query.trim().toLowerCase();
     if (!name) return [];
-    const matches = (recipe: Pick<Recipe, 'name'>) => recipe.name.toLowerCase().includes(name);
+    const matchesName = (candidate: string) => candidate.toLowerCase().includes(name);
     if (!isGuestMode()) {
       const userId = signedInAccount();
-      return userId === undefined ? [] : readRecipeSearchCache(userId).filter(matches);
+      return userId === undefined ? [] : readRecipeSearchCache(userId).filter(recipe => matchesName(recipe.name));
     }
     try {
-      return guestRecipeSummaries(matches);
+      return localRecipes.findByName(matchesName);
     } catch {
       // An unavailable Guest Recipe store should not interrupt Food search.
       return [];
@@ -405,8 +404,8 @@ export const recipes = {
 
   refreshSaved: refreshSavedRecipes,
 
-  list: () => isGuestMode() ? localRecipes.list()
-    : readSignedInRecipes(() => request<RecipeList>('/recipes', { cache: 'no-store' })),
+  list: (isViewCurrent?: () => boolean) => isGuestMode() ? localRecipes.list()
+    : readSignedInRecipes(() => request<RecipeList>('/recipes', { cache: 'no-store' }), isViewCurrent),
 
   get: (id: number) =>
     isGuestMode()

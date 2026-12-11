@@ -1,24 +1,9 @@
 import { Router, Request, Response } from 'express';
 import { getDb } from '../db.js';
 import { requireAuth } from '../middleware/auth.js';
-import {
-  listRecipes, getRecipeDetail, getRecipeSummary, createRecipe, updateRecipe, copyRecipe, deleteRecipe, type RecipeId,
-} from '../signed-in-recipe.js';
+import { listRecipes, getRecipeDetail, createRecipe, updateRecipe, copyRecipe, deleteRecipe } from '../signed-in-recipe.js';
 
 const router = Router();
-
-function saveRecipe<T>(
-  req: Request,
-  write: (db: ReturnType<typeof getDb>, userId: number) => { id: RecipeId; body: T } | null,
-) {
-  const db = getDb();
-  const userId = req.user!.userId;
-  if (req.query.includeSummary !== 'true') return write(db, userId)?.body ?? null;
-  return db.transaction(() => {
-    const saved = write(db, userId);
-    return saved && { ...saved.body, summary: getRecipeSummary(db, userId, saved.id) };
-  })();
-}
 
 // Get all recipes for user
 router.get('/', requireAuth, (req: Request, res: Response) => {
@@ -46,11 +31,8 @@ router.post('/', requireAuth, (req: Request, res: Response) => {
       return;
     }
 
-    const saved = saveRecipe(req, (db, userId) => {
-      const recipe = createRecipe(db, userId, req.body);
-      return { id: recipe.id, body: { recipe } };
-    });
-    res.json(saved);
+    const { summary, ...recipe } = createRecipe(getDb(), req.user!.userId, req.body, req.query.includeSummary === 'true');
+    res.json({ recipe, summary });
   } catch (e) {
     console.error('Create recipe error:', e);
     res.status(500).json({ error: 'Failed to create recipe' });
@@ -60,16 +42,13 @@ router.post('/', requireAuth, (req: Request, res: Response) => {
 // Update recipe
 router.put('/:id', requireAuth, (req: Request<{ id: string }>, res: Response) => {
   try {
-    const id = req.params.id;
-    const saved = saveRecipe(req, (db, userId) => updateRecipe(db, userId, id, req.body).saved
-      ? { id, body: { success: true } }
-      : null);
-    if (!saved) {
+    const saved = updateRecipe(getDb(), req.user!.userId, req.params.id, req.body, req.query.includeSummary === 'true');
+    if (!saved.saved) {
       res.status(404).json({ error: 'Recipe not found' });
       return;
     }
 
-    res.json(saved);
+    res.json({ success: true, summary: saved.summary });
   } catch (e) {
     console.error('Update recipe error:', e);
     res.status(500).json({ error: 'Failed to update recipe' });
@@ -79,16 +58,14 @@ router.put('/:id', requireAuth, (req: Request<{ id: string }>, res: Response) =>
 // Copy recipe
 router.post('/:id/copy', requireAuth, (req: Request<{ id: string }>, res: Response) => {
   try {
-    const saved = saveRecipe(req, (db, userId) => {
-      const recipe = copyRecipe(db, userId, req.params.id);
-      return recipe && { id: recipe.id, body: { recipe } };
-    });
+    const saved = copyRecipe(getDb(), req.user!.userId, req.params.id, req.query.includeSummary === 'true');
     if (!saved) {
       res.status(404).json({ error: 'Recipe not found' });
       return;
     }
 
-    res.json(saved);
+    const { summary, ...recipe } = saved;
+    res.json({ recipe, summary });
   } catch (e) {
     console.error('Copy recipe error:', e);
     res.status(500).json({ error: 'Failed to copy recipe' });

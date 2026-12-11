@@ -2,7 +2,7 @@ import type Database from 'better-sqlite3';
 import { findVisibleFoodId, foodVisibleToCaller } from './food-storage.js';
 import { recipePerServing, roundMacros, type MacroRow, type Macros, type RecipeRow } from './nutrition.js';
 
-export type RecipeId = string | number | bigint;
+type RecipeId = string | number | bigint;
 
 interface RecipeInput {
   name?: string | null;
@@ -74,9 +74,10 @@ function recipeSummary(db: Database.Database, userId: number, recipe: StoredReci
   return { ...recipe, ingredientCount: nutritionIngredientCount, perServing: roundMacros(perServing, 'display') };
 }
 
-export function getRecipeSummary(db: Database.Database, userId: number, id: RecipeId) {
+function recipeWriteSummary(db: Database.Database, userId: number, id: RecipeId, includeSummary: boolean) {
+  if (!includeSummary) return {};
   const recipe = findOwnedRecipe(db, userId, id);
-  return recipe ? recipeSummary(db, userId, recipe) : null;
+  return { summary: recipe ? recipeSummary(db, userId, recipe) : null };
 }
 
 export function listRecipes(db: Database.Database, userId: number) {
@@ -159,7 +160,7 @@ function insertIngredients(db: Database.Database, recipeId: number | bigint, ing
   }
 }
 
-export function createRecipe(db: Database.Database, userId: number, input: RecipeInput & { name: string }) {
+export function createRecipe(db: Database.Database, userId: number, input: RecipeInput & { name: string }, includeSummary = false) {
   return db.transaction(() => {
     const totalServings = input.totalServings || 1;
     const id = insertRecipe(db, {
@@ -173,14 +174,14 @@ export function createRecipe(db: Database.Database, userId: number, input: Recip
       manual_fat_g: input.manualFatG ?? null,
     });
     insertIngredients(db, id, ingredientValues(db, userId, input.ingredients));
-    return { id, name: input.name, totalServings };
+    return { id, name: input.name, totalServings, ...recipeWriteSummary(db, userId, id, includeSummary) };
   })();
 }
 
-export function updateRecipe(db: Database.Database, userId: number, recipeId: RecipeId, input: RecipeInput) {
+export function updateRecipe(db: Database.Database, userId: number, recipeId: RecipeId, input: RecipeInput, includeSummary = false) {
   return db.transaction(() => {
     const recipe = findOwnedRecipe(db, userId, recipeId);
-    if (!recipe) return { saved: false };
+    if (!recipe) return { saved: false as const };
 
     db.prepare(`
       UPDATE recipes SET
@@ -199,11 +200,11 @@ export function updateRecipe(db: Database.Database, userId: number, recipeId: Re
       db.prepare('DELETE FROM recipe_ingredients WHERE recipe_id = ?').run(recipeId);
       insertIngredients(db, recipe.id, ingredientValues(db, userId, input.ingredients));
     }
-    return { saved: true };
+    return { saved: true as const, ...recipeWriteSummary(db, userId, recipe.id, includeSummary) };
   })();
 }
 
-export function copyRecipe(db: Database.Database, userId: number, recipeId: RecipeId) {
+export function copyRecipe(db: Database.Database, userId: number, recipeId: RecipeId, includeSummary = false) {
   return db.transaction(() => {
     const recipe = findOwnedRecipe(db, userId, recipeId);
     if (!recipe) return null;
@@ -216,7 +217,7 @@ export function copyRecipe(db: Database.Database, userId: number, recipeId: Reci
       ${visibleRecipeIngredients}
       ORDER BY ri.id
     `).run(id, userId, recipeId);
-    return { id };
+    return { id, ...recipeWriteSummary(db, userId, id, includeSummary) };
   })();
 }
 

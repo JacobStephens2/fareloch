@@ -13,6 +13,7 @@ interface Snapshot {
 const changes = new EventTarget();
 const snapshots = new Map<number, Snapshot>();
 const published = new Map<number, number>();
+const deletedRecipes = new Map<number, Set<number>>();
 let revision = 0;
 
 function cacheKey(userId: number) {
@@ -81,7 +82,14 @@ export async function loadRecipeSearchCache(userId: number, load: () => Promise<
 }
 
 export function updateRecipeSearchCache(userId: number, id: number, summary?: Recipe) {
-  if (summary && !isRecipeSummary(summary, userId)) return;
+  const deleted = deletedRecipes.get(userId) ?? new Set<number>();
+  if (summary) {
+    if (deleted.has(id) || !isRecipeSummary(summary, userId)) return;
+  } else {
+    // Recipe IDs are never reused. A delayed write response cannot undo a confirmed delete.
+    deleted.add(id);
+    deletedRecipes.set(userId, deleted);
+  }
   const recipes = readRecipeSearchCache(userId).filter(recipe => recipe.id !== id);
   if (summary) recipes.push(summary);
   // Reads started before a confirmed write cannot restore older names or deleted recipes.

@@ -57,6 +57,7 @@ it('builds web PWA and native assets without the test runner installed', async (
     expect(caches('/api/foods/recent')).toBe(true);
     expect(caches('/api/auth/me')).toBe(false);
     expect(caches('/api/foods/entered')).toBe(false);
+    expect(caches('/api/recipes')).toBe(false);
 
     const androidBuild = spawnSync('npm', ['run', 'build:android'], {
       cwd: stage,

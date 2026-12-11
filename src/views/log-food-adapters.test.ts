@@ -173,6 +173,54 @@ it('shows signed-in Recipe saves and removes deleted matches before another Reci
   expect(searchRecipeNames()).toEqual(['Blueberry Oats (Copy)']);
 });
 
+it('ignores a Recipe list response after switching back to Search', async () => {
+  signInAs(174);
+  const searchList = deferred<Response>();
+  const retiredList = deferred<Response>();
+  let listCalls = 0;
+  vi.stubGlobal('fetch', vi.fn(async (url: string) => {
+    if (url === '/api/recipes') return listCalls++ === 0 ? searchList.promise : retiredList.promise;
+    if (url === '/api/foods/recent' || url === '/api/foods/entered') return Response.json({ foods: [] });
+    throw new Error('Unexpected request: ' + url);
+  }));
+  go('/log?date=2026-04-01&meal=lunch');
+  click('[data-tab="recipes"]');
+  change('food-search', 'oats');
+  retiredList.resolve(Response.json({ userId: 174, recipes: [recipeSummary(7, 174, 'Retired Oats')] }));
+  await settle();
+  expect(searchRecipeNames()).toEqual([]);
+  searchList.resolve(Response.json({ userId: 174, recipes: [recipeSummary(7, 174, 'Current Oats')] }));
+  await settle();
+  expect(searchRecipeNames()).toEqual(['Current Oats']);
+});
+
+it('does not restore a deleted Recipe when an earlier rename response arrives late', async () => {
+  signInAs(175);
+  const rename = deferred<Response>();
+  const pendingList = deferred<Response>();
+  const original = recipeSummary(7, 175, 'Anabolic Oats');
+  let listCalls = 0;
+  vi.stubGlobal('fetch', vi.fn(async (input: string, options: RequestInit) => {
+    const url = input.split('?')[0];
+    if (url === '/api/recipes/7' && options.method === 'PUT') return rename.promise;
+    if (url === '/api/recipes/7' && options.method === 'DELETE') return Response.json({ success: true, userId: 175 });
+    if (url === '/api/recipes') return listCalls++ === 0
+      ? Response.json({ userId: 175, recipes: [original] }) : pendingList.promise;
+    if (url === '/api/foods/recent' || url === '/api/foods/entered') return Response.json({ foods: [] });
+    throw new Error('Unexpected request: ' + input);
+  }));
+  go('/log?date=2026-04-01&meal=lunch');
+  change('food-search', 'oats');
+  await settle();
+  expect(searchRecipeNames()).toEqual(['Anabolic Oats']);
+  const pendingRename = recipes.update(7, { name: 'Blueberry Oats' });
+  await recipes.delete(7);
+  expect(searchRecipeNames()).toEqual([]);
+  rename.resolve(Response.json({ success: true, summary: { ...original, name: 'Blueberry Oats' } }));
+  await pendingRename;
+  expect(searchRecipeNames()).toEqual([]);
+});
+
 it('shows Guest Entered Foods before searching online and keeps Saved and External Results below', async () => {
   const entered = (await foods.create({ ...food('Rolled oats'), brand: 'Morning Mill' })).food;
   const saved = (await foods.create({ ...food('Steel-cut oats'), brand: 'Mill Pantry' })).food;
