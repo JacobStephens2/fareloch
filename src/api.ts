@@ -356,9 +356,19 @@ function captureRecipeAccount() {
   return { userId, isCurrent: () => userId === signedInAccount() && token === getToken() };
 }
 
-function readSignedInRecipes(load: () => Promise<RecipeList>, isViewCurrent = () => true) {
+async function readSignedInRecipes(load: () => Promise<RecipeList>, isViewCurrent = () => true) {
   const { userId, isCurrent } = captureRecipeAccount();
-  return userId === undefined ? load() : loadRecipeSearchCache(userId, load, () => isCurrent() && isViewCurrent());
+  if (userId === undefined) return load();
+  const canPublish = () => isCurrent() && isViewCurrent();
+  try {
+    return await loadRecipeSearchCache(userId, load, canPublish);
+  } catch (error) {
+    if (error instanceof TypeError && canPublish()) {
+      const recipes = readRecipeSearchCache(userId);
+      if (recipes) return { userId, recipes };
+    }
+    throw error;
+  }
 }
 
 async function refreshSavedRecipes(signal?: AbortSignal, isViewCurrent?: () => boolean) {
@@ -392,7 +402,8 @@ export const recipes = {
     const matchesName = (candidate: string) => candidate.toLowerCase().includes(name);
     if (!isGuestMode()) {
       const userId = signedInAccount();
-      return userId === undefined ? [] : readRecipeSearchCache(userId).filter(recipe => matchesName(recipe.name));
+      const cached = userId === undefined ? undefined : readRecipeSearchCache(userId);
+      return cached?.filter(recipe => matchesName(recipe.name)) ?? [];
     }
     try {
       return localRecipes.findByName(matchesName);

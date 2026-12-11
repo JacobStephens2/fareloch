@@ -7,7 +7,7 @@ export interface RecipeList {
 
 interface Snapshot {
   stored: string | null;
-  recipes: Recipe[];
+  recipes: Recipe[] | undefined;
 }
 
 const changes = new EventTarget();
@@ -30,17 +30,17 @@ function isRecipeSummary(value: unknown, userId: number): value is Recipe {
     [recipe.perServing.calories, recipe.perServing.carbsG, recipe.perServing.proteinG, recipe.perServing.fatG].every(Number.isFinite);
 }
 
-export function readRecipeSearchCache(userId: number): Recipe[] {
+export function readRecipeSearchCache(userId: number): Recipe[] | undefined {
   const previous = snapshots.get(userId);
   let stored;
   try {
     stored = localStorage.getItem(cacheKey(userId));
   } catch {
-    return previous?.recipes ?? [];
+    return previous?.recipes;
   }
   if (previous && previous.stored === stored) return previous.recipes;
 
-  let recipes: Recipe[] = [];
+  let recipes: Recipe[] | undefined;
   if (stored) {
     try {
       const parsed: unknown = JSON.parse(stored);
@@ -90,7 +90,7 @@ export function updateRecipeSearchCache(userId: number, id: number, summary?: Re
     deleted.add(id);
     deletedRecipes.set(userId, deleted);
   }
-  const recipes = readRecipeSearchCache(userId).filter(recipe => recipe.id !== id);
+  const recipes = (readRecipeSearchCache(userId) ?? []).filter(recipe => recipe.id !== id);
   if (summary) recipes.push(summary);
   // Reads started before a confirmed write cannot restore older names or deleted recipes.
   publish(userId, ++revision, recipes);

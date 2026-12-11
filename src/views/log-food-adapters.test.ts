@@ -221,6 +221,31 @@ it('does not restore a deleted Recipe when an earlier rename response arrives la
   expect(searchRecipeNames()).toEqual([]);
 });
 
+it('keeps a warmed signed-in Recipe tab usable when the list network request fails', async () => {
+  signInAs(176);
+  let offline = false;
+  const saved = recipeSummary(7, 176, 'Anabolic Oats');
+  vi.stubGlobal('fetch', vi.fn(async (url: string) => {
+    if (url === '/api/recipes') {
+      if (offline) throw new TypeError('Failed to fetch');
+      return Response.json({ userId: 176, recipes: [saved] });
+    }
+    if (url === '/api/foods/recent' || url === '/api/foods/entered') return Response.json({ foods: [] });
+    throw new Error('Unexpected request: ' + url);
+  }));
+  go('/log?date=2026-04-01&meal=lunch');
+  click('[data-tab="recipes"]');
+  await settle();
+  expect(searchRecipeNames()).toEqual(['Anabolic Oats']);
+  expect(recipes.savedMatches('oats')).toEqual([saved]);
+
+  offline = true;
+  click('[data-tab="search"]');
+  click('[data-tab="recipes"]');
+  await settle();
+  expect(searchRecipeNames()).toEqual(['Anabolic Oats']);
+});
+
 it('shows Guest Entered Foods before searching online and keeps Saved and External Results below', async () => {
   const entered = (await foods.create({ ...food('Rolled oats'), brand: 'Morning Mill' })).food;
   const saved = (await foods.create({ ...food('Steel-cut oats'), brand: 'Mill Pantry' })).food;
