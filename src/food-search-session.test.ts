@@ -114,8 +114,46 @@ it('retires a published set when a row departs and reconnects before observer de
   expect(selected).not.toHaveBeenCalled();
 });
 
-it('keeps local rows across online publications and recomputes online feedback after local refreshes', async () => {
-  const { host, operations, entered, recipe, selected, selectedRecipe, findEntered, findRecipes, session } = setupLocalMatches();
+it('retains local rows when the online section departs', async () => {
+  const { host, operations, entered, recipe, selected, selectedRecipe } = setupLocalMatches();
+  const online = deferred<FoodSearchResult>();
+  operations.search.mockImplementationOnce((_query, publishSaved) => {
+    publishSaved?.([{ ...food('Saved oats'), id: 2 }]);
+    return online.promise;
+  });
+  await vi.advanceTimersByTimeAsync(400);
+  const enteredRow = host.querySelector<HTMLElement>('.food-item:not(.recipe-item)')!;
+  const recipeRow = host.querySelector('button')!;
+  host.lastElementChild!.remove();
+  online.resolve({ foods: [], external: [externalFood('External oats')] });
+  await vi.advanceTimersByTimeAsync(0);
+  expect(host.textContent).toContain('External oats');
+  expect(host.querySelector('.food-item:not(.recipe-item)')).toBe(enteredRow);
+  expect(host.querySelector('button')).toBe(recipeRow);
+  enteredRow.click();
+  recipeRow.click();
+  expect(selected).toHaveBeenCalledExactlyOnceWith(entered);
+  expect(selectedRecipe).toHaveBeenCalledExactlyOnceWith(recipe);
+});
+
+it('refreshes an attached local source after its sibling section departs', () => {
+  const { host, findEntered, session, selected } = setupLocalMatches();
+  const oldRow = host.querySelector<HTMLElement>('.food-item:not(.recipe-item)')!;
+  const recipeRow = host.querySelector('button')!;
+  recipeRow.parentElement!.parentElement!.remove();
+  const refreshed = { ...food('Fresh oats'), id: 2 };
+  findEntered.mockReturnValue([refreshed]);
+  session.refreshEnteredFoods();
+  const newRow = host.querySelector<HTMLElement>('.food-item:not(.recipe-item)')!;
+  expect(newRow).not.toBe(oldRow);
+  newRow.parentElement!.append(oldRow);
+  oldRow.click();
+  newRow.click();
+  expect(selected).toHaveBeenCalledExactlyOnceWith(refreshed);
+});
+
+it('keeps local rows selectable across online loading, partial results and completion', async () => {
+  const { host, operations, entered, recipe, selected, selectedRecipe } = setupLocalMatches();
   const online = deferred<FoodSearchResult>();
   let publishSaved: ((foods: FoodSearchResult['foods']) => void) | undefined;
   operations.search.mockImplementationOnce((_query, onSaved) => {
@@ -138,16 +176,26 @@ it('keeps local rows across online publications and recomputes online feedback a
   recipeRow.click();
   expect(selected).toHaveBeenCalledExactlyOnceWith(entered);
   expect(selectedRecipe).toHaveBeenCalledExactlyOnceWith(recipe);
+});
+
+it('shows a Saved Food once it is absent from refreshed Entered Foods', async () => {
+  const { host, operations, entered, findEntered, session } = setupLocalMatches();
+  operations.search.mockResolvedValue({ foods: [entered], external: [] });
+  await vi.advanceTimersByTimeAsync(400);
+  expect(host.textContent).not.toContain('Saved Foods');
 
   findEntered.mockReturnValue([]);
   session.refreshEnteredFoods();
-  expect(host.querySelector('.food-item:not(.recipe-item)')).not.toBe(enteredRow);
-  expect(host.textContent).toContain('Saved Foods');
-  expect(host.textContent).not.toContain('No results found');
+  expect(Array.from(host.querySelectorAll('h4'), heading => heading.textContent)).toEqual(['Recipes', 'Saved Foods']);
+  expect(host.querySelector('.food-item:not(.recipe-item) .food-item-name')?.textContent).toBe(entered.name);
+});
 
-  // The next query has local Recipes but no Foods. Clearing Recipes reveals the empty feedback.
-  session.setQuery('oats');
+it('shows empty feedback when a Recipe refresh removes the only match', async () => {
+  const { host, findEntered, findRecipes, session } = setupLocalMatches();
+  findEntered.mockReturnValue([]);
+  session.refreshEnteredFoods();
   await vi.advanceTimersByTimeAsync(400);
+  expect(host.querySelector('button')?.textContent).toContain('Oat bowl');
   expect(host.textContent).not.toContain('No results found');
   findRecipes.mockReturnValue([]);
   session.refreshRecipes();

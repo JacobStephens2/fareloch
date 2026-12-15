@@ -107,6 +107,11 @@ interface ResultChoice {
   select: () => void;
 }
 
+interface ResultSetRender {
+  target: HTMLElement;
+  choices: ResultChoice[];
+}
+
 // Query revisions own reads, result sets own choices, and accepted saves belong to this mount.
 export function mountFoodSearch(root: HTMLElement, { kind, foods, findEnteredFoods, savedRecipes, onSelect, onQueryInput, isParentLive = () => true }: {
   kind: Presentation;
@@ -127,12 +132,16 @@ export function mountFoodSearch(root: HTMLElement, { kind, foods, findEnteredFoo
     resultSets.clear();
   }
 
-  function replaceResultSet(target: HTMLElement, render: (choices: ResultChoice[]) => void) {
+  function retireResultSet(target: HTMLElement) {
     resultSets.get(target)?.();
     resultSets.delete(target);
+  }
+
+  function replaceResultSet(target: HTMLElement, render: (set: ResultSetRender) => void) {
+    retireResultSet(target);
     target.replaceChildren();
     const choices: ResultChoice[] = [];
-    render(choices);
+    render({ target, choices });
     if (!choices.length) return;
 
     const lifetime = createMountedLifetime(target, { ownedNodes: choices.map(choice => choice.row) });
@@ -144,8 +153,8 @@ export function mountFoodSearch(root: HTMLElement, { kind, foods, findEnteredFoo
     }
   }
 
-  function appendRows(items: (Food | ExternalFood)[], parent: HTMLElement, choices: ResultChoice[]) {
-    const list = kind === 'meal' ? document.createElement('div') : parent;
+  function appendRows(items: (Food | ExternalFood)[], { target, choices }: ResultSetRender) {
+    const list = kind === 'meal' ? document.createElement('div') : target;
     if (kind === 'meal') list.className = 'food-list';
     for (const food of items) {
       const row = resultRow(food, kind, true);
@@ -158,7 +167,7 @@ export function mountFoodSearch(root: HTMLElement, { kind, foods, findEnteredFoo
       });
       list.append(row);
     }
-    if (kind === 'meal') parent.append(list);
+    if (kind === 'meal') target.append(list);
   }
 
   async function selectExternal(external: ExternalFood) {
@@ -170,12 +179,13 @@ export function mountFoodSearch(root: HTMLElement, { kind, foods, findEnteredFoo
     }
   }
 
-  function renderResults(target: HTMLElement, { foods, external }: FoodSearchResult, choices: ResultChoice[], enteredIds?: Set<number>, hasLocalMatches = false) {
+  function renderResults(set: ResultSetRender, { foods, external }: FoodSearchResult, enteredIds?: Set<number>, hasLocalMatches = false) {
+    const { target } = set;
     const saved = enteredIds?.size ? foods.filter(food => !enteredIds.has(food.id)) : foods;
     if (kind === 'meal' && saved.length) target.append(textHeading('Saved Foods'));
-    if (saved.length) appendRows(saved, target, choices);
+    if (saved.length) appendRows(saved, set);
     if (kind === 'meal' && external.length) target.append(textHeading('External Results'));
-    if (external.length) appendRows(external, target, choices);
+    if (external.length) appendRows(external, set);
     if (kind === 'meal' && external.some(food => food.source === 'fatsecret')) {
       const attribution = document.createElement('div');
       attribution.className = 'api-attribution';
@@ -189,16 +199,17 @@ export function mountFoodSearch(root: HTMLElement, { kind, foods, findEnteredFoo
     }
   }
 
-  function renderStatus(target: HTMLElement, snapshot: FoodSearchSnapshot, enteredIds?: Set<number>, hasLocalMatches = false) {
-    replaceResultSet(target, choices => {
+  function renderStatus(section: HTMLElement, snapshot: FoodSearchSnapshot, enteredIds?: Set<number>, hasLocalMatches = false) {
+    replaceResultSet(section, set => {
+      const { target } = set;
       if (snapshot.status === 'ready' || snapshot.status === 'partial') {
         if (snapshot.source === 'default') {
           if (snapshot.result.foods.length) {
             target.append(textHeading('Recent'));
-            appendRows(snapshot.result.foods, target, choices);
+            appendRows(snapshot.result.foods, set);
           } else target.innerHTML = '<p class="text-muted">Type to search for foods</p>';
         } else {
-          renderResults(target, snapshot.result, choices, enteredIds, hasLocalMatches);
+          renderResults(set, snapshot.result, enteredIds, hasLocalMatches);
           if (snapshot.status === 'partial') target.insertAdjacentHTML('beforeend', '<p class="text-muted">Searching external foods...</p>');
         }
       } else if (snapshot.status === 'error') {
@@ -213,18 +224,13 @@ export function mountFoodSearch(root: HTMLElement, { kind, foods, findEnteredFoo
     });
   }
 
-  function ownsSearch(results: LocalSearchResults) {
-    return localSearch === results && results.entered.parentNode === host &&
-      results.recipes.parentNode === host && results.online.parentNode === host;
-  }
-
   function renderEntered(results: LocalSearchResults) {
     const entered = findEnteredFoods?.(results.snapshot.query) ?? [];
     results.enteredIds = new Set(entered.map(food => food.id));
-    replaceResultSet(results.entered, choices => {
+    replaceResultSet(results.entered, set => {
       if (!entered.length) return;
-      results.entered.append(textHeading('Entered Foods'));
-      appendRows(entered, results.entered, choices);
+      set.target.append(textHeading('Entered Foods'));
+      appendRows(entered, set);
     });
   }
 
@@ -232,7 +238,7 @@ export function mountFoodSearch(root: HTMLElement, { kind, foods, findEnteredFoo
     if (!savedRecipes) return;
     const recipes = savedRecipes.find(results.snapshot.query);
     results.hasRecipeMatches = recipes.length > 0;
-    replaceResultSet(results.recipes, choices => {
+    replaceResultSet(results.recipes, ({ target, choices }) => {
       if (!recipes.length) return;
       const list = document.createElement('div');
       list.className = 'food-list';
@@ -244,13 +250,23 @@ export function mountFoodSearch(root: HTMLElement, { kind, foods, findEnteredFoo
         choices.push({ row, select: () => savedRecipes.onSelect(recipe) });
         list.append(row);
       }
-      results.recipes.append(textHeading('Recipes'), list);
+      target.append(textHeading('Recipes'), list);
     });
   }
 
   function renderOnline(results: LocalSearchResults) {
-    renderStatus(results.online, results.snapshot, results.enteredIds,
-      results.enteredIds.size > 0 || results.hasRecipeMatches);
+    if (results.online.parentNode !== host) {
+      retireResultSet(results.online);
+      results.online = document.createElement('div');
+      host.append(results.online);
+    }
+    const enteredIds = results.entered.parentNode === host ? results.enteredIds : undefined;
+    const hasRecipes = results.recipes.parentNode === host && results.hasRecipeMatches;
+    renderStatus(results.online, results.snapshot, enteredIds, Boolean(enteredIds?.size) || hasRecipes);
+  }
+
+  function hasSearchSection({ entered, recipes, online }: LocalSearchResults) {
+    return entered.parentNode === host || recipes.parentNode === host || online.parentNode === host;
   }
 
   function render(snapshot: FoodSearchSnapshot) {
@@ -259,7 +275,7 @@ export function mountFoodSearch(root: HTMLElement, { kind, foods, findEnteredFoo
       (snapshot.status === 'loading' && snapshot.source === 'search'));
     if (snapshot.source === 'search' && (findEnteredFoods || savedRecipes)) {
       let results = localSearch;
-      if (!results || !ownsSearch(results) || snapshot.status === 'debouncing' || snapshot.status === 'local') {
+      if (!results || !hasSearchSection(results) || snapshot.status === 'debouncing' || snapshot.status === 'local') {
         // The local rows stay attached as the online request publishes its progress and results.
         retireResultSets();
         const entered = document.createElement('div');
@@ -311,12 +327,12 @@ export function mountFoodSearch(root: HTMLElement, { kind, foods, findEnteredFoo
       query.setActive(next);
     },
     refreshEnteredFoods() {
-      if (!isLive() || !localSearch || !ownsSearch(localSearch)) return;
+      if (!isLive() || localSearch?.entered.parentNode !== host) return;
       renderEntered(localSearch);
       renderOnline(localSearch);
     },
     refreshRecipes() {
-      if (!isLive() || !localSearch || !ownsSearch(localSearch)) return;
+      if (!isLive() || localSearch?.recipes.parentNode !== host) return;
       renderRecipes(localSearch);
       renderOnline(localSearch);
     },
