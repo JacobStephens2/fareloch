@@ -2,6 +2,7 @@ import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { mountFoodSearch } from './food-search-session';
 import { deferred, externalFood, food, result } from './test/food-search-fixtures';
 import type { FoodSearchResult } from './food-search-session';
+import type { Recipe } from './types';
 
 const disposals: (() => void)[] = [];
 beforeEach(() => vi.useFakeTimers());
@@ -12,7 +13,11 @@ afterEach(() => {
   vi.restoreAllMocks();
 });
 
-function setup(kind: 'meal' | 'ingredient' = 'ingredient', findEnteredFoods?: (query: string) => FoodSearchResult['foods']) {
+function setup(
+  kind: 'meal' | 'ingredient' = 'ingredient',
+  findEnteredFoods?: (query: string) => FoodSearchResult['foods'],
+  savedRecipes?: Parameters<typeof mountFoodSearch>[1]['savedRecipes'],
+) {
   const root = document.createElement('section');
   root.innerHTML = kind === 'meal'
     ? '<input id="food-search"><div id="tab-content">Another tab</div>'
@@ -27,7 +32,7 @@ function setup(kind: 'meal' | 'ingredient' = 'ingredient', findEnteredFoods?: (q
   };
   const selected = vi.fn();
   const notified = vi.fn();
-  const session = mountFoodSearch(root, { kind, foods: operations, findEnteredFoods, onSelect: selected, onQueryInput: notified });
+  const session = mountFoodSearch(root, { kind, foods: operations, findEnteredFoods, savedRecipes, onSelect: selected, onQueryInput: notified });
   disposals.push(session.dispose);
   function type(value: string) {
     input.value = value;
@@ -35,6 +40,119 @@ function setup(kind: 'meal' | 'ingredient' = 'ingredient', findEnteredFoods?: (q
   }
   return { root, input, host, operations, selected, notified, session, type };
 }
+
+function setupLocalMatches() {
+  const entered = food('Original oats');
+  const recipe: Recipe = {
+    id: 1, user_id: 1, name: 'Oat bowl', total_servings: 2, serving_unit: 'bowl',
+    manual_calories: null, manual_carbs_g: null, manual_protein_g: null, manual_fat_g: null,
+    ingredientCount: 1, perServing: { calories: 100, carbsG: 10, proteinG: 5, fatG: 4 },
+  };
+  const findEntered = vi.fn(() => [entered]);
+  const findRecipes = vi.fn(() => [recipe]);
+  const selectedRecipe = vi.fn();
+  const view = setup('meal', findEntered, { find: findRecipes, onSelect: selectedRecipe });
+  view.session.setActive(true);
+  view.type('oat');
+  return { ...view, entered, recipe, findEntered, findRecipes, selectedRecipe };
+}
+
+it('retires a replaced Entered Food row and keeps the Recipe row selectable', () => {
+  const { host, findEntered, session, selected, recipe, selectedRecipe } = setupLocalMatches();
+  const oldRow = host.querySelector<HTMLElement>('.food-item:not(.recipe-item)')!;
+  const recipeRow = host.querySelector('button')!;
+  const freshFood = { ...food('Fresh oats'), id: 2 };
+  findEntered.mockReturnValue([freshFood]);
+  session.refreshEnteredFoods();
+
+  const freshRow = host.querySelector<HTMLElement>('.food-item:not(.recipe-item)')!;
+  expect(host.querySelector('button')).toBe(recipeRow);
+  freshRow.parentElement!.append(oldRow);
+  oldRow.click();
+  freshRow.click();
+  recipeRow.click();
+  expect(selected).toHaveBeenCalledExactlyOnceWith(freshFood);
+  expect(selectedRecipe).toHaveBeenCalledExactlyOnceWith(recipe);
+});
+
+it('retires a replaced Recipe list and keeps the Entered Food row selectable', () => {
+  const { host, findRecipes, session, selected, entered, recipe, selectedRecipe } = setupLocalMatches();
+  const oldRow = host.querySelector('button')!;
+  const oldList = oldRow.parentElement!;
+  const recipeSection = oldList.parentElement!;
+  const enteredRow = host.querySelector<HTMLElement>('.food-item:not(.recipe-item)')!;
+  const freshRecipe = { ...recipe, id: 2, name: 'Fresh oat bowl' };
+  findRecipes.mockReturnValue([freshRecipe]);
+  session.refreshRecipes();
+
+  const freshRow = host.querySelector('button')!;
+  expect(host.querySelector('.food-item:not(.recipe-item)')).toBe(enteredRow);
+  expect(freshRow.type).toBe('button');
+  expect(freshRow.getAttribute('aria-label')).toBe('Fresh oat bowl');
+  recipeSection.append(oldList);
+  oldRow.click();
+  freshRow.click();
+  enteredRow.click();
+  expect(selectedRecipe).toHaveBeenCalledExactlyOnceWith(freshRecipe);
+  expect(selected).toHaveBeenCalledExactlyOnceWith(entered);
+});
+
+it('retires a published set when a row departs and reconnects before observer delivery', async () => {
+  const { host, operations, selected, session, type } = setup();
+  operations.search.mockResolvedValue({ foods: [food('Saved apple')], external: [externalFood('External apple')] });
+  session.setActive(true);
+  type('apple');
+  await vi.advanceTimersByTimeAsync(400);
+
+  const [saved, external] = host.querySelectorAll<HTMLElement>('.food-item');
+  saved.remove();
+  host.prepend(saved);
+  // A click on the undisturbed row must synchronously notice the departure too.
+  external.click();
+  saved.click();
+  expect(operations.saveExternal).not.toHaveBeenCalled();
+  expect(selected).not.toHaveBeenCalled();
+});
+
+it('keeps local rows across online publications and recomputes online feedback after local refreshes', async () => {
+  const { host, operations, entered, recipe, selected, selectedRecipe, findEntered, findRecipes, session } = setupLocalMatches();
+  const online = deferred<FoodSearchResult>();
+  let publishSaved: ((foods: FoodSearchResult['foods']) => void) | undefined;
+  operations.search.mockImplementationOnce((_query, onSaved) => {
+    publishSaved = onSaved;
+    return online.promise;
+  });
+  const enteredRow = host.querySelector<HTMLElement>('.food-item:not(.recipe-item)')!;
+  const recipeRow = host.querySelector('button')!;
+
+  await vi.advanceTimersByTimeAsync(400);
+  expect(host.textContent).toContain('Searching...');
+  publishSaved!([entered]);
+  expect(host.textContent).toContain('Searching external foods...');
+  expect(host.querySelectorAll('.food-item')).toHaveLength(2);
+  online.resolve({ foods: [entered], external: [] });
+  await vi.advanceTimersByTimeAsync(0);
+  expect(host.querySelector('.food-item:not(.recipe-item)')).toBe(enteredRow);
+  expect(host.querySelector('button')).toBe(recipeRow);
+  enteredRow.click();
+  recipeRow.click();
+  expect(selected).toHaveBeenCalledExactlyOnceWith(entered);
+  expect(selectedRecipe).toHaveBeenCalledExactlyOnceWith(recipe);
+
+  findEntered.mockReturnValue([]);
+  session.refreshEnteredFoods();
+  expect(host.querySelector('.food-item:not(.recipe-item)')).not.toBe(enteredRow);
+  expect(host.textContent).toContain('Saved Foods');
+  expect(host.textContent).not.toContain('No results found');
+
+  // The next query has local Recipes but no Foods. Clearing Recipes reveals the empty feedback.
+  session.setQuery('oats');
+  await vi.advanceTimersByTimeAsync(400);
+  expect(host.textContent).not.toContain('No results found');
+  findRecipes.mockReturnValue([]);
+  session.refreshRecipes();
+  expect(host.textContent).toBe('No results found');
+});
 
 it('matches Entered Foods from the first character without an online search', async () => {
   const oats = food('Older oats');
