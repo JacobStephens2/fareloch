@@ -70,8 +70,16 @@ export function mountMealAddSession(
     modal.classList.add('hidden');
   }
   close.addEventListener('click', () => closeModal(), eventOptions);
+  let pressedBackdrop = false;
+  modal.addEventListener('pointerdown', event => {
+    pressedBackdrop = event.target === modal;
+  }, eventOptions);
+  modal.addEventListener('pointerup', event => {
+    pressedBackdrop = pressedBackdrop && modal.ownerDocument.elementFromPoint(event.clientX, event.clientY) === modal;
+  }, eventOptions);
   modal.addEventListener('click', event => {
-    if (event.target === modal) closeModal();
+    // A drag from inside can dispatch a click on the common ancestor.
+    if (event.target === modal && (pressedBackdrop || event.detail === 0)) closeModal();
   }, eventOptions);
   modal.ownerDocument.addEventListener('keydown', event => {
     if (event.key === 'Escape') closeModal(event);

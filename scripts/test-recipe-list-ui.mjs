@@ -94,7 +94,24 @@ try {
     await page.getByText(names[1], { exact: true }).tap();
     await page.getByRole('heading', { name: names[1] }).waitFor();
     assert.equal(await page.getByLabel('Servings', { exact: true }).inputValue(), '1');
+    const mealAdd = page.locator('#food-detail-modal');
+    const title = mealAdd.getByRole('heading', { name: names[1] });
+    await title.hover();
+    const titleBox = await title.boundingBox();
+    const x = titleBox.x + titleBox.width / 2;
+    await page.mouse.move(x, titleBox.y + titleBox.height / 2);
+    await page.mouse.down();
+    await page.mouse.move(x, 10, { steps: 12 });
+    await page.mouse.up();
+    assert(await mealAdd.isVisible(), 'Dragging from the Meal add title onto the backdrop must leave the form open');
+    await page.mouse.down();
+    await page.mouse.move(x, titleBox.y + titleBox.height / 2, { steps: 12 });
+    await page.mouse.up();
+    assert(await mealAdd.isVisible(), 'Dragging from the backdrop into Meal add must leave the form open');
     await page.locator('#modal-close').tap();
+    await page.locator('#tab-content').getByText(names[1], { exact: true }).tap();
+    await mealAdd.tap({ position: { x: 10, y: 10 } });
+    assert(!await mealAdd.isVisible(), 'Tapping the Meal add backdrop must close the form');
 
     await page.getByRole('button', { name: `Quick-log one serving of ${names[0]}` }).tap();
     await page.getByText('1 entry added', { exact: true }).waitFor();

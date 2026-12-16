@@ -18,6 +18,12 @@ function pressEscape(id: string): KeyboardEvent {
   target.dispatchEvent(event);
   return event;
 }
+const dismissals = {
+  close: () => click('modal-close'),
+  'escape from quantity': () => expect(pressEscape('servings-input').defaultPrevented).toBe(true),
+  'escape from search': () => expect(pressEscape('food-search').defaultPrevented).toBe(true),
+  backdrop: () => click('food-detail-modal'),
+};
 const input = (value: string) => {
   find<HTMLInputElement>('servings-input').value = value;
   find('servings-input').dispatchEvent(new Event('input'));
@@ -160,19 +166,20 @@ it.each(['food', 'recipe'] as const)('%s fixed controls and ancestors retire per
 it.each(['food', 'recipe'] as const)('%s dismissal, disposal and parent retirement release controls without reviving', async kind => {
   const value = await selection(kind);
   const modal = find('food-detail-modal');
-  for (const how of ['close', 'escape from quantity', 'escape from search', 'backdrop', 'dispose', 'parent']) {
+  for (const [how, dismiss] of Object.entries({ ...dismissals, dispose: null, parent: null })) {
     let live = true;
     const { dispose } = mount(value, () => live);
     click('modal-food-name');
     expect(modal.classList.contains('hidden')).toBe(false);
     const initial = snapshot();
-    if (how === 'close') click('modal-close');
-    else if (how === 'escape from quantity') expect(pressEscape('servings-input').defaultPrevented).toBe(true);
-    else if (how === 'escape from search') expect(pressEscape('food-search').defaultPrevented).toBe(true);
-    else if (how === 'backdrop') click('food-detail-modal');
-    else if (how === 'dispose') { dispose(); dispose(); expect(snapshot()).toEqual(initial); }
-    else live = false;
-    if (how !== 'dispose' && how !== 'parent') expect(modal.classList.contains('hidden'), how).toBe(true);
+    if (dismiss) {
+      dismiss();
+      expect(modal.classList.contains('hidden'), how).toBe(true);
+    } else if (how === 'dispose') {
+      dispose();
+      dispose();
+      expect(snapshot()).toEqual(initial);
+    } else live = false;
     const before = snapshot();
     expect(pressEscape('food-search').defaultPrevented, how).toBe(false);
     click('food-detail-modal');
@@ -285,7 +292,7 @@ it.each(['food', 'recipe'] as const)('%s retired failures leave captured and suc
 
 it.each(['food', 'recipe'] as const)('%s accepted guest write keeps captured inputs and notifies its original owner after local retirement', async kind => {
   const value = await selection(kind);
-  for (const retirement of ['close', 'escape', 'backdrop', 'dispose', 'replacement', 'parent']) {
+  for (const [retirement, dismiss] of Object.entries({ ...dismissals, dispose: null, replacement: null, parent: null })) {
     const parent = createMountedLifetime(document.querySelector('main')!, { ownedNodes: [find('parent-fixed')] });
     disposers.push(parent.dispose);
     const { saved, dispose } = mount(value, parent.isLive);
@@ -294,16 +301,13 @@ it.each(['food', 'recipe'] as const)('%s accepted guest write keeps captured inp
     click('add-food-btn');
     // The real guest write has completed; its continuation precedes observer delivery.
     input('9');
-    if (retirement === 'close') click('modal-close');
-    else if (retirement === 'escape') pressEscape('servings-input');
-    else if (retirement === 'backdrop') click('food-detail-modal');
-    else if (retirement === 'dispose') dispose();
+    if (dismiss) {
+      dismiss();
+      expect(find('food-detail-modal').classList.contains('hidden'), retirement).toBe(true);
+    } else if (retirement === 'dispose') dispose();
     else if (retirement === 'replacement') mount(value);
     else departAndReconnect(document.querySelector('main')!, '#parent-fixed');
     const before = snapshot();
-    if (retirement === 'escape' || retirement === 'backdrop') {
-      expect(find('food-detail-modal').classList.contains('hidden'), retirement).toBe(true);
-    }
     await vi.waitFor(() => expect(saved).toHaveBeenCalledOnce());
     expect(snapshot()).toEqual(before);
     expect((await meals.getByDate(date)).meals.slice(-1)[0]).toMatchObject({
