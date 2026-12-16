@@ -63,12 +63,27 @@ export function mountMealAddSession(
     return lifetime.isLive();
   }
   const eventOptions = { signal: lifetime.signal };
-  function closeModal() {
+  function closeModal(escape?: KeyboardEvent) {
     if (!isLive()) return;
+    escape?.preventDefault();
     lifetime.dispose();
     modal.classList.add('hidden');
   }
-  close.addEventListener('click', closeModal, eventOptions);
+  close.addEventListener('click', () => closeModal(), eventOptions);
+  let pressedBackdrop = false;
+  modal.addEventListener('pointerdown', event => {
+    pressedBackdrop = event.target === modal;
+  }, eventOptions);
+  modal.addEventListener('pointerup', event => {
+    pressedBackdrop = pressedBackdrop && modal.ownerDocument.elementFromPoint(event.clientX, event.clientY) === modal;
+  }, eventOptions);
+  modal.addEventListener('click', event => {
+    // A drag from inside can dispatch a click on the common ancestor.
+    if (event.target === modal && (pressedBackdrop || event.detail === 0)) closeModal();
+  }, eventOptions);
+  modal.ownerDocument.addEventListener('keydown', event => {
+    if (event.key === 'Escape') closeModal(event);
+  }, eventOptions);
 
   let readAmount: () => { servings: number; unitLabel?: string; unitScale?: number } | undefined;
   if (selection.kind === 'food') {

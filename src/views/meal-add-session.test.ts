@@ -10,7 +10,20 @@ type Kind = 'food' | 'recipe';
 const date = '2026-04-01';
 const disposers: (() => void)[] = [];
 const find = <T extends HTMLElement = HTMLElement>(id: string) => document.getElementById(id)! as T;
-const click = (id: string) => find<HTMLButtonElement>(id).click();
+const click = (id: string) => find(id).click();
+function pressEscape(id: string): KeyboardEvent {
+  const target = find(id);
+  target.focus();
+  const event = new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true });
+  target.dispatchEvent(event);
+  return event;
+}
+const dismissals = {
+  close: () => click('modal-close'),
+  'escape from quantity': () => expect(pressEscape('servings-input').defaultPrevented).toBe(true),
+  'escape from search': () => expect(pressEscape('food-search').defaultPrevented).toBe(true),
+  backdrop: () => click('food-detail-modal'),
+};
 const input = (value: string) => {
   find<HTMLInputElement>('servings-input').value = value;
   find('servings-input').dispatchEvent(new Event('input'));
@@ -50,7 +63,7 @@ function mount(value: Awaited<ReturnType<typeof selection>>, isParentLive = () =
 beforeEach(() => {
   localStorage.clear();
   setGuestMode(true);
-  document.body.innerHTML = '<main><button id="parent-fixed">Back</button><div id="food-detail-modal" class="hidden"><section><h2 id="modal-food-name"></h2><button id="modal-close">Close</button><div id="modal-body"></div></section></div></main>';
+  document.body.innerHTML = '<main><button id="parent-fixed">Back</button><input id="food-search" type="search"><div id="food-detail-modal" class="hidden"><section><h2 id="modal-food-name"></h2><button id="modal-close">Close</button><div id="modal-body"></div></section></div></main>';
 });
 
 afterEach(() => {
@@ -150,23 +163,32 @@ it.each(['food', 'recipe'] as const)('%s fixed controls and ancestors retire per
   }
 });
 
-it.each(['food', 'recipe'] as const)('%s Close, disposal and parent retirement release controls without reviving', async kind => {
+it.each(['food', 'recipe'] as const)('%s dismissal, disposal and parent retirement release controls without reviving', async kind => {
   const value = await selection(kind);
-  for (const how of ['close', 'dispose', 'parent']) {
+  const modal = find('food-detail-modal');
+  for (const [how, dismiss] of Object.entries({ ...dismissals, dispose: null, parent: null })) {
     let live = true;
     const { dispose } = mount(value, () => live);
+    click('modal-food-name');
+    expect(modal.classList.contains('hidden')).toBe(false);
     const initial = snapshot();
-    if (how === 'close') click('modal-close');
-    else if (how === 'dispose') { dispose(); dispose(); expect(snapshot()).toEqual(initial); }
-    else live = false;
+    if (dismiss) {
+      dismiss();
+      expect(modal.classList.contains('hidden'), how).toBe(true);
+    } else if (how === 'dispose') {
+      dispose();
+      dispose();
+      expect(snapshot()).toEqual(initial);
+    } else live = false;
     const before = snapshot();
+    expect(pressEscape('food-search').defaultPrevented, how).toBe(false);
+    click('food-detail-modal');
     click('serv-plus');
     live = true;
     click('serv-plus');
     click('add-food-btn');
     expect(snapshot()).toEqual(before);
     expect((await meals.getByDate(date)).meals).toHaveLength(0);
-    if (how === 'close') expect(find('food-detail-modal').classList.contains('hidden')).toBe(true);
   }
 });
 
@@ -198,6 +220,8 @@ it.each(['food', 'recipe'] as const)('%s fixed parent departure retires child co
   mount(await selection(kind), parent.isLive);
   departAndReconnect(document.querySelector('main')!, '#parent-fixed');
   const before = snapshot();
+  expect(pressEscape('food-search').defaultPrevented).toBe(false);
+  click('food-detail-modal');
   click('serv-plus');
   if (kind === 'food') unit('0');
   click('add-food-btn');
@@ -268,7 +292,7 @@ it.each(['food', 'recipe'] as const)('%s retired failures leave captured and suc
 
 it.each(['food', 'recipe'] as const)('%s accepted guest write keeps captured inputs and notifies its original owner after local retirement', async kind => {
   const value = await selection(kind);
-  for (const retirement of ['close', 'dispose', 'replacement', 'parent']) {
+  for (const [retirement, dismiss] of Object.entries({ ...dismissals, dispose: null, replacement: null, parent: null })) {
     const parent = createMountedLifetime(document.querySelector('main')!, { ownedNodes: [find('parent-fixed')] });
     disposers.push(parent.dispose);
     const { saved, dispose } = mount(value, parent.isLive);
@@ -277,8 +301,10 @@ it.each(['food', 'recipe'] as const)('%s accepted guest write keeps captured inp
     click('add-food-btn');
     // The real guest write has completed; its continuation precedes observer delivery.
     input('9');
-    if (retirement === 'close') click('modal-close');
-    else if (retirement === 'dispose') dispose();
+    if (dismiss) {
+      dismiss();
+      expect(find('food-detail-modal').classList.contains('hidden'), retirement).toBe(true);
+    } else if (retirement === 'dispose') dispose();
     else if (retirement === 'replacement') mount(value);
     else departAndReconnect(document.querySelector('main')!, '#parent-fixed');
     const before = snapshot();
