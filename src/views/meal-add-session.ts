@@ -63,12 +63,19 @@ export function mountMealAddSession(
     return lifetime.isLive();
   }
   const eventOptions = { signal: lifetime.signal };
-  function closeModal() {
+  function closeModal(escape?: KeyboardEvent) {
     if (!isLive()) return;
+    escape?.preventDefault();
     lifetime.dispose();
     modal.classList.add('hidden');
   }
-  close.addEventListener('click', closeModal, eventOptions);
+  close.addEventListener('click', () => closeModal(), eventOptions);
+  modal.addEventListener('click', event => {
+    if (event.target === modal) closeModal();
+  }, eventOptions);
+  modal.ownerDocument.addEventListener('keydown', event => {
+    if (event.key === 'Escape') closeModal(event);
+  }, eventOptions);
 
   let readAmount: () => { servings: number; unitLabel?: string; unitScale?: number } | undefined;
   if (selection.kind === 'food') {
