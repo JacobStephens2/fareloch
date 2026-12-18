@@ -309,6 +309,92 @@ it('maps custom Food validation, My Foods, partial edits, and deletion to their 
   expect(await request('/custom')).toEqual({ status: 200, data: { foods: [] } });
 });
 
+it('returns a custom Food for a barcode only to its owner', async () => {
+  stubUpstream(() => upstream({ status: 0 }));
+  const ada = addUser('ada-custom-barcode@example.com', 'Ada');
+  const grace = addUser('grace-custom-barcode@example.com', 'Grace');
+  const adaToken = tokenFor(ada, 'ada-custom-barcode@example.com', 'Ada');
+  const created = await fetch(`http://127.0.0.1:${port}/api/foods`, {
+    method: 'POST',
+    headers: { Authorization: `Bearer ${adaToken}`, 'Content-Type': 'application/json' },
+    body: JSON.stringify({
+      name: 'PrivateBarA',
+      brand: 'DummyBrand',
+      barcode: '9999999999990',
+      servingSize: 1,
+      servingUnit: 'serving',
+      calories: 4242,
+      carbsG: 1,
+      proteinG: 2,
+      fatG: 3,
+    }),
+  });
+  const food = (await created.json()).food;
+  expect(created.status).toBe(200);
+  expect(food).toMatchObject({
+    user_id: ada, name: 'PrivateBarA', barcode: '9999999999990', calories: 4242, source: 'manual',
+  });
+
+  const anonymous = await getBarcode('9999999999990', null);
+  expect(anonymous.status).toBe(404);
+  expect(anonymous.data).toEqual({ error: 'Product not found' });
+
+  const asGrace = await getBarcode('9999999999990', tokenFor(grace, 'grace-custom-barcode@example.com', 'Grace'));
+  expect(asGrace.status).toBe(404);
+  expect(asGrace.data).toEqual({ error: 'Product not found' });
+
+  const asAda = await getBarcode('9999999999990', adaToken);
+  expect(asAda.status).toBe(200);
+  expect(asAda.data.food.id).toBe(food.id);
+  expect(asAda.data.food.user_id).toBe(ada);
+  expect(asAda.data.food.name).toBe('PrivateBarA');
+  expect(asAda.data.food.calories).toBe(4242);
+});
+
+it('returns an unowned catalog row, not another caller custom Food, to an unsigned caller', async () => {
+  stubUpstream(() => product('Catalog beans'));
+  const catalog = await getBarcode('9999999999991', null);
+  expect(catalog.status).toBe(200);
+  expect(catalog.data.food.name).toBe('Catalog beans');
+  expect(catalog.data.food.calories).toBe(90);
+
+  stubUpstream(() => upstream({ status: 0 }));
+  const ada = addUser('ada-catalog-barcode@example.com', 'Ada');
+  const grace = addUser('grace-catalog-barcode@example.com', 'Grace');
+  const adaToken = tokenFor(ada, 'ada-catalog-barcode@example.com', 'Ada');
+  const created = await fetch(`http://127.0.0.1:${port}/api/foods`, {
+    method: 'POST',
+    headers: { Authorization: `Bearer ${adaToken}`, 'Content-Type': 'application/json' },
+    body: JSON.stringify({
+      name: 'PrivateBarB',
+      barcode: '9999999999991',
+      calories: 4242,
+    }),
+  });
+  expect(created.status).toBe(200);
+  const food = (await created.json()).food;
+  expect(food.user_id).toBe(ada);
+  expect(food.calories).toBe(4242);
+
+  const anonymous = await getBarcode('9999999999991', null);
+  expect(anonymous.status).toBe(200);
+  expect(anonymous.data.food.id).toBe(catalog.data.food.id);
+  expect(anonymous.data.food.name).toBe('Catalog beans');
+  expect(anonymous.data.food.user_id).toBeNull();
+  expect(anonymous.data.food.calories).toBe(catalog.data.food.calories);
+
+  const asGrace = await getBarcode('9999999999991', tokenFor(grace, 'grace-catalog-barcode@example.com', 'Grace'));
+  expect(asGrace.status).toBe(404);
+  expect(asGrace.data).toEqual({ error: 'Product not found' });
+
+  const asAda = await getBarcode('9999999999991', adaToken);
+  expect(asAda.status).toBe(200);
+  expect(asAda.data.food.id).toBe(food.id);
+  expect(asAda.data.food.name).toBe('PrivateBarB');
+  expect(asAda.data.food.user_id).toBe(ada);
+  expect(asAda.data.food.calories).toBe(4242);
+});
+
 it('does not return another caller saved food from the barcode cache', async () => {
   stubUpstream(() => upstream({ status: 0 }));
   const ada = addUser('ada-barcode@example.com', 'Ada');
