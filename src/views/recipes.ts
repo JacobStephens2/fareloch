@@ -18,6 +18,7 @@ export function recipesView() {
     `,
     init: () => {
       const root = document.getElementById('app')!.querySelector<HTMLElement>('.page')!;
+      const routeHash = window.location.hash;
       const events = new AbortController();
       const newRecipe = root.querySelector<HTMLElement>('#new-recipe-btn')!;
       newRecipe.addEventListener('click', () => {
@@ -26,6 +27,7 @@ export function recipesView() {
       const disposeList = mountRecipeList(root.querySelector<HTMLElement>('#recipe-list')!, {
         kind: 'manage', read: recipesApi.list,
         onSelect: recipe => navigate(`#/recipes/${recipe.id}`),
+        isParentLive: () => window.location.hash === routeHash,
       });
       setCleanup(() => {
         events.abort();

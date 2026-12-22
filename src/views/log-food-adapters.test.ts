@@ -3,9 +3,10 @@ import { foods, meals, recipes, setToken } from '../api';
 import { setGuestMode } from '../local-db';
 import { route, startRouter } from '../router';
 import { setState, state } from '../state';
-import type { Recipe, User } from '../types';
+import type { Recipe } from '../types';
 import { deferred, externalFood, food } from '../test/food-search-fixtures';
 import { change, click, go } from '../test/recipe-editor-fixtures';
+import { recipeSummary, signInAs } from '../test/recipe-fixtures';
 import { logFoodView } from './log-food';
 import { dashboardView } from './dashboard';
 
@@ -33,24 +34,6 @@ afterEach(() => {
 });
 
 const settle = () => vi.advanceTimersByTimeAsync(0);
-
-function signInAs(id: number): void {
-  const user: User = {
-    id, email: `account-${id}@example.com`, firstName: 'Account', emailVerified: true,
-    heightInches: 70, currentWeightLbs: 150, targetWaistInches: null,
-    targetCalories: 2000, targetCarbsG: 250, targetProteinG: 100, targetFatG: 60,
-    workoutTargetCalories: 2200, workoutTargetCarbsG: 270, workoutTargetProteinG: 110, workoutTargetFatG: 70,
-  };
-  setGuestMode(false);
-  setToken(`account-${id}`);
-  setState({ user });
-}
-
-const recipeSummary = (id: number, userId: number, name: string): Recipe => ({
-  id, user_id: userId, name, total_servings: 2, serving_unit: 'bowl',
-  manual_calories: 560, manual_carbs_g: null, manual_protein_g: null, manual_fat_g: null,
-  ingredientCount: 0, perServing: { calories: 280, carbsG: 0, proteinG: 0, fatG: 0 },
-});
 
 const searchRecipeNames = () => Array.from(
   document.querySelectorAll('#tab-content .recipe-item .food-item-name'), row => row.textContent,
@@ -139,10 +122,11 @@ it('publishes cold signed-in Recipe matches and keeps warmed matches available o
 
 it('shows signed-in Recipe saves and removes deleted matches before another Recipe list returns', async () => {
   const list = deferred<Response>();
-  const updatedList = deferred<Response>();
+  const updatedList = deferred<Recipe[]>();
   const created = recipeSummary(7, 73, 'Anabolic Oats');
   const renamed = { ...created, name: 'Blueberry Oats' };
   const copied = { ...renamed, id: 8, name: 'Blueberry Oats (Copy)' };
+  const unrelated = recipeSummary(9, 73, 'Maple Oats');
   signInAs(73);
   vi.stubGlobal('fetch', vi.fn(async (input: string, options: RequestInit) => {
     const url = input.split('?')[0];
@@ -150,7 +134,7 @@ it('shows signed-in Recipe saves and removes deleted matches before another Reci
     if (url === '/api/recipes/7' && options.method === 'PUT') return Response.json({ success: true, summary: renamed });
     if (url === '/api/recipes/7/copy') return Response.json({ recipe: { id: 8 }, summary: copied });
     if (url === '/api/recipes/7' && options.method === 'DELETE') return Response.json({ success: true, userId: 73 });
-    if (url === '/api/recipes') return options.signal ? list.promise : updatedList.promise;
+    if (url === '/api/recipes') return options.signal ? list.promise : Response.json({ recipes: await updatedList.promise });
     if (url === '/api/foods/recent' || url === '/api/foods/entered') return Response.json({ foods: [] });
     throw new Error(`Unexpected request: ${input}`);
   }));
@@ -168,9 +152,35 @@ it('shows signed-in Recipe saves and removes deleted matches before another Reci
   list.resolve(Response.json({ recipes: [] }));
   await settle();
   expect(searchRecipeNames()).toEqual(['Blueberry Oats (Copy)']);
-  updatedList.resolve(Response.json({ recipes: [copied] }));
+  updatedList.resolve([copied, unrelated]);
   await settle();
-  expect(searchRecipeNames()).toEqual(['Blueberry Oats (Copy)']);
+  expect(searchRecipeNames()).toEqual(['Blueberry Oats (Copy)', 'Maple Oats']);
+});
+
+it('stops publishing to an open Log Food search after its captured token changes', async () => {
+  signInAs(177);
+  const warm = deferred<Response>();
+  const next = recipeSummary(7, 177, 'Current Oats');
+  const original = recipeSummary(7, 177, 'Original Oats');
+  vi.stubGlobal('fetch', vi.fn(async (url: string, options: RequestInit) => {
+    if (url === '/api/recipes') return options.signal ? warm.promise : Response.json({ recipes: [next] });
+    if (url === '/api/foods/recent' || url === '/api/foods/entered') return Response.json({ foods: [] });
+    if (url.startsWith('/api/foods/search?')) return Response.json({ foods: [], external: [] });
+    throw new Error(`Unexpected request: ${url}`);
+  }));
+  go('/log');
+  change('food-search', 'oats');
+  warm.resolve(Response.json({ recipes: [original] }));
+  await vi.advanceTimersByTimeAsync(400);
+  expect(searchRecipeNames()).toEqual(['Original Oats']);
+
+  setToken('replacement-token');
+  expect(await recipes.list()).toEqual({ recipes: [next] });
+  expect(searchRecipeNames()).toEqual(['Original Oats']);
+  go('/other');
+  go('/log');
+  change('food-search', 'oats');
+  expect(searchRecipeNames()).toEqual(['Current Oats']);
 });
 
 it('ignores a Recipe list response after switching back to Search', async () => {
