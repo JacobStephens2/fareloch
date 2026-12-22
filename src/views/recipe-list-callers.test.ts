@@ -2,10 +2,12 @@ import { afterEach, beforeAll, beforeEach, expect, it, vi } from 'vitest';
 import { foods, recipes, setToken } from '../api';
 import { setGuestMode } from '../local-db';
 import { route, startRouter } from '../router';
+import { setState } from '../state';
 import { deferred, food } from '../test/food-search-fixtures';
+import { signInAs } from '../test/recipe-fixtures';
 import { change, click, go } from '../test/recipe-editor-fixtures';
 import type { Recipe } from '../types';
-import { recipesView } from './recipes';
+import { recipeEditView, recipesView } from './recipes';
 import { logFoodView } from './log-food';
 
 const recipe: Recipe = {
@@ -29,7 +31,7 @@ beforeAll(() => {
   document.body.innerHTML = '<div id="app"></div>';
   window.history.replaceState(null, '', '#/other');
   route('/recipes', recipesView);
-  route('/recipes/:id', () => ({ html: '<p>Recipe editor destination</p>', init() {} }));
+  route('/recipes/:id', recipeEditView);
   route('/log', logFoodView);
   route('/other', () => ({ html: '<p>Other view</p>', init() {} }));
   startRouter();
@@ -43,6 +45,7 @@ beforeEach(() => {
   vi.useFakeTimers();
   vi.stubGlobal('fetch', vi.fn(async (url: string) => {
     if (url === '/api/recipes') return Response.json({ recipes: signedInRecipes });
+    if (url === '/api/recipes/7') return Response.json({ recipe, ingredients: [] });
     if (url === '/api/foods/recent') return Response.json({ foods: [] });
     throw new Error(`Unexpected request: ${url}`);
   }));
@@ -50,6 +53,7 @@ beforeEach(() => {
 
 afterEach(() => {
   go('/other');
+  setState({ user: null });
   document.querySelectorAll('body > aside').forEach(el => el.remove());
   vi.useRealTimers();
   vi.restoreAllMocks();
@@ -64,6 +68,51 @@ async function openRecipeList(kind: 'manage' | 'meal') {
   if (kind === 'meal') click('[data-tab="recipes"]');
   await settle();
 }
+
+it.each(['manage', 'meal'] as const)('%s never offers a deleted Recipe from a pre-delete list read', async kind => {
+  const userId = kind === 'manage' ? 173 : 174;
+  signInAs(userId);
+  const deleted = { ...recipe, user_id: userId };
+  const other = { ...deleted, id: 8, name: 'Surviving bowl' };
+  const write = deferred<Response>();
+  const stale = deferred<Recipe[]>();
+  const fresh = deferred<Recipe[]>();
+  let deletedOnServer = false;
+  const confirm = vi.spyOn(window, 'confirm').mockReturnValue(true);
+  const fetch = vi.fn(async (input: string, options: RequestInit) => {
+    const path = input.split('?')[0];
+    if (path === '/api/recipes/7' && options.method === 'DELETE') return write.promise;
+    if (path === '/api/recipes/7') return Response.json({ recipe: deleted, ingredients: [] });
+    if (path === '/api/recipes') return Response.json({ recipes: await (deletedOnServer ? fresh.promise : stale.promise) });
+    if (path === '/api/foods/recent' || path === '/api/foods/entered') return Response.json({ foods: [] });
+    throw new Error(`Unexpected request: ${input}`);
+  });
+  vi.stubGlobal('fetch', fetch);
+
+  go('/recipes/7');
+  await settle();
+  expect(document.querySelector<HTMLInputElement>('#recipe-name')!.value).toBe(deleted.name);
+  click('#delete-recipe');
+  expect(confirm).toHaveBeenCalledWith('Delete this recipe?');
+  expect(fetch.mock.calls.some(([, options]) => options.method === 'DELETE')).toBe(true);
+  await openRecipeList(kind);
+  expect(document.querySelector('.loading-spinner')?.textContent).toBe('Loading...');
+
+  deletedOnServer = true;
+  write.resolve(Response.json({ success: true, userId }));
+  await settle();
+  stale.resolve([deleted, other]);
+  await settle();
+  expect(displayedRecipeNames()).not.toContain(deleted.name);
+  expect(document.querySelector(`[aria-label="Quick-log one serving of ${deleted.name}"]`)).toBeNull();
+
+  fresh.resolve([other]);
+  await settle();
+  expect(displayedRecipeNames()).toEqual([other.name]);
+  click('.recipe-item');
+  if (kind === 'manage') expect(window.location.hash).toBe(`#/recipes/${other.id}`);
+  else expect(document.querySelector('#modal-food-name')!.textContent).toBe(other.name);
+});
 
 it('a late read cannot change the departed Recipes list', async () => {
   const pending = deferred<Awaited<ReturnType<typeof recipes.list>>>();
