@@ -90,7 +90,11 @@ it('uses a complete post-mutation reconciliation for a delayed foreground list',
   expect(mockedFetch).toHaveBeenCalledTimes(3);
 });
 
-it('accepts a post-delete list despite a delayed update response for the deleted Recipe', async () => {
+it.each([
+  { deletion: 'owned', update: 'summary' },
+  { deletion: 'owned', update: 'legacy' },
+  { deletion: 'legacy', update: 'legacy' },
+])('accepts a post-delete list after $deletion deletion and a delayed $update update response', async ({ deletion, update }) => {
   const discarded = recipeSummary(1, userId, 'Old Oats');
   const survivor = recipeSummary(2, userId, 'Fresh Rice');
   const delayedUpdate = deferred<Response>();
@@ -98,7 +102,7 @@ it('accepts a post-delete list despite a delayed update response for the deleted
   let lists = 0;
   vi.stubGlobal('fetch', vi.fn(async (_url: string, options: RequestInit) => {
     if (options.method === 'PUT') return delayedUpdate.promise;
-    if (options.method === 'DELETE') return Response.json({ success: true, userId });
+    if (options.method === 'DELETE') return Response.json(deletion === 'owned' ? { success: true, userId } : { success: true });
     if (++lists === 1) return Response.json({ recipes: [discarded] });
     if (lists === 2) return Response.json({ recipes: [] });
     if (lists === 3) return pendingList.promise;
@@ -106,11 +110,15 @@ it('accepts a post-delete list despite a delayed update response for the deleted
   }));
 
   await recipes.list();
-  const update = recipes.update(discarded.id, { name: 'Delayed Oats' });
+  const pendingUpdate = recipes.update(discarded.id, { name: 'Delayed Oats' });
   await recipes.delete(discarded.id);
   const foreground = recipes.list();
-  delayedUpdate.resolve(Response.json({ success: true, summary: { ...discarded, name: 'Delayed Oats' } }));
-  await update;
+  if (update === 'summary') {
+    delayedUpdate.resolve(Response.json({ success: true, summary: { ...discarded, name: 'Delayed Oats' } }));
+  } else {
+    delayedUpdate.resolve(Response.json({ success: true }));
+  }
+  await pendingUpdate;
   const expected = { recipes: [survivor] };
   pendingList.resolve(Response.json(expected));
   await expect(foreground).resolves.toEqual(expected);

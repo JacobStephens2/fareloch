@@ -144,7 +144,7 @@ async function readSignedInRecipes(
 }
 
 async function writeRecipe<T extends { summary?: Recipe; userId?: number; success?: boolean }>(
-  path: string, options: RequestInit, deletedId?: number,
+  path: string, options: RequestInit, targetId?: number,
 ): Promise<T> {
   const captured = captureRecipeAccount();
   const saved = await request<T>(captured ? `${path}?includeSummary=true` : path, options);
@@ -154,8 +154,12 @@ async function writeRecipe<T extends { summary?: Recipe; userId?: number; succes
   const { userId, isCurrent } = captured;
   const account = summariesFor(userId);
   const summary = isRecipeSummary(saved.summary, userId) ? saved.summary : undefined;
+  const deletedId = options.method === 'DELETE' ? targetId : undefined;
   // A delayed mutation for a deleted Recipe cannot supersede post-delete reads.
-  if (deletedId === undefined && summary && account.deletedIds.has(summary.id)) return saved;
+  if (deletedId === undefined && (
+    (targetId !== undefined && account.deletedIds.has(targetId)) ||
+    (summary && account.deletedIds.has(summary.id))
+  )) return saved;
   account.order = ++revision;
   account.complete = undefined;
 
@@ -251,7 +255,7 @@ export const recipes = {
       : writeRecipe<{ success: boolean; summary?: Recipe }>(`/recipes/${id}`, {
           method: 'PUT',
           body: JSON.stringify(data),
-        }),
+        }, id),
 
   delete: (id: number) =>
     isGuestMode() ? localRecipes.delete(id)
