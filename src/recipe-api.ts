@@ -14,6 +14,7 @@ interface RecipeSummarySnapshot {
 }
 
 interface AccountSummaries {
+  userId: number;
   order: number;
   complete?: RecipeList;
   snapshot?: RecipeSummarySnapshot;
@@ -27,7 +28,7 @@ let revision = 0;
 function summariesFor(userId: number): AccountSummaries {
   let account = accounts.get(userId);
   if (!account) {
-    account = { order: 0, deletedIds: new Set(), changes: new EventTarget() };
+    account = { userId, order: 0, deletedIds: new Set(), changes: new EventTarget() };
     accounts.set(userId, account);
   }
   return account;
@@ -54,11 +55,11 @@ function isRecipeList(value: unknown, userId: number): value is RecipeList {
     Array.isArray(list.recipes) && list.recipes.every(recipe => isRecipeSummary(recipe, userId));
 }
 
-function readSnapshot(userId: number, account: AccountSummaries): Recipe[] | undefined {
+function readSnapshot(account: AccountSummaries): Recipe[] | undefined {
   const previous = account.snapshot;
   let stored;
   try {
-    stored = localStorage.getItem(cacheKey(userId));
+    stored = localStorage.getItem(cacheKey(account.userId));
   } catch {
     return previous?.recipes;
   }
@@ -68,7 +69,7 @@ function readSnapshot(userId: number, account: AccountSummaries): Recipe[] | und
   if (stored) {
     try {
       const parsed: unknown = JSON.parse(stored);
-      if (Array.isArray(parsed)) recipes = parsed.filter(recipe => isRecipeSummary(recipe, userId));
+      if (Array.isArray(parsed)) recipes = parsed.filter(recipe => isRecipeSummary(recipe, account.userId));
     } catch {
       // A corrupt device snapshot can be replaced by the next successful list.
     }
@@ -77,14 +78,14 @@ function readSnapshot(userId: number, account: AccountSummaries): Recipe[] | und
   return recipes;
 }
 
-function publish(userId: number, account: AccountSummaries, recipes: Recipe[]) {
-  const previous = readSnapshot(userId, account);
+function publish(account: AccountSummaries, recipes: Recipe[]) {
+  const previous = readSnapshot(account);
   const json = JSON.stringify(recipes);
   if (json === JSON.stringify(previous)) return;
 
   let stored = account.snapshot?.stored ?? null;
   try {
-    localStorage.setItem(cacheKey(userId), json);
+    localStorage.setItem(cacheKey(account.userId), json);
     stored = json;
   } catch {
     // Keep the current session usable when the device cannot persist the snapshot.
@@ -118,7 +119,7 @@ async function readSignedInRecipes(
     } catch (error) {
       if (!isCurrent() || background) break;
       if (error instanceof TypeError) {
-        const recipes = readSnapshot(userId, account);
+        const recipes = readSnapshot(account);
         if (recipes) return { userId, recipes };
       }
       throw error;
@@ -131,7 +132,7 @@ async function readSignedInRecipes(
     if (order > account.order) {
       account.order = order;
       account.complete = result;
-      publish(userId, account, result.recipes);
+      publish(account, result.recipes);
       if (isCurrent()) return result;
       break;
     }
@@ -152,6 +153,9 @@ async function writeRecipe<T extends { summary?: Recipe; userId?: number; succes
 
   const { userId, isCurrent } = captured;
   const account = summariesFor(userId);
+  const summary = isRecipeSummary(saved.summary, userId) ? saved.summary : undefined;
+  // A delayed mutation for a deleted Recipe cannot supersede post-delete reads.
+  if (deletedId === undefined && summary && account.deletedIds.has(summary.id)) return saved;
   account.order = ++revision;
   account.complete = undefined;
 
@@ -159,12 +163,11 @@ async function writeRecipe<T extends { summary?: Recipe; userId?: number; succes
     // Recipe IDs are never reused. A delayed mutation response cannot undo a confirmed delete.
     account.deletedIds.add(deletedId);
     if (saved.userId === userId) {
-      publish(userId, account, (readSnapshot(userId, account) ?? []).filter(recipe => recipe.id !== deletedId));
+      publish(account, (readSnapshot(account) ?? []).filter(recipe => recipe.id !== deletedId));
     }
-  } else if (isRecipeSummary(saved.summary, userId) && !account.deletedIds.has(saved.summary.id)) {
-    const summary = saved.summary;
-    const recipes = (readSnapshot(userId, account) ?? []).filter(recipe => recipe.id !== summary.id);
-    publish(userId, account, [...recipes, summary]);
+  } else if (summary) {
+    const recipes = (readSnapshot(account) ?? []).filter(recipe => recipe.id !== summary.id);
+    publish(account, [...recipes, summary]);
   }
 
   void readSignedInRecipes(userId, isCurrent, { background: true });
@@ -178,7 +181,7 @@ export const recipes = {
     const matchesName = (candidate: string) => candidate.toLowerCase().includes(name);
     if (!isGuestMode()) {
       const userId = state.user?.id;
-      const snapshot = userId === undefined ? undefined : readSnapshot(userId, summariesFor(userId));
+      const snapshot = userId === undefined ? undefined : readSnapshot(summariesFor(userId));
       return snapshot?.filter(recipe => matchesName(recipe.name)) ?? [];
     }
     try {

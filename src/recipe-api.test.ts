@@ -90,6 +90,33 @@ it('uses a complete post-mutation reconciliation for a delayed foreground list',
   expect(mockedFetch).toHaveBeenCalledTimes(3);
 });
 
+it('accepts a post-delete list despite a delayed update response for the deleted Recipe', async () => {
+  const discarded = recipeSummary(1, userId, 'Old Oats');
+  const survivor = recipeSummary(2, userId, 'Fresh Rice');
+  const delayedUpdate = deferred<Response>();
+  const pendingList = deferred<Response>();
+  let lists = 0;
+  vi.stubGlobal('fetch', vi.fn(async (_url: string, options: RequestInit) => {
+    if (options.method === 'PUT') return delayedUpdate.promise;
+    if (options.method === 'DELETE') return Response.json({ success: true, userId });
+    if (++lists === 1) return Response.json({ recipes: [discarded] });
+    if (lists === 2) return Response.json({ recipes: [] });
+    if (lists === 3) return pendingList.promise;
+    return Response.json({ error: 'Try again later' }, { status: 503 });
+  }));
+
+  await recipes.list();
+  const update = recipes.update(discarded.id, { name: 'Delayed Oats' });
+  await recipes.delete(discarded.id);
+  const foreground = recipes.list();
+  delayedUpdate.resolve(Response.json({ success: true, summary: { ...discarded, name: 'Delayed Oats' } }));
+  await update;
+  const expected = { recipes: [survivor] };
+  pendingList.resolve(Response.json(expected));
+  await expect(foreground).resolves.toEqual(expected);
+  expect(recipes.savedMatches('rice')).toEqual([survivor]);
+});
+
 it.each(['view', 'account', 'token'])('discards a superseded list without rereading after a change of %s', async owner => {
   const older = deferred<Response>();
   const reconciliation = deferred<Response>();

@@ -42,8 +42,8 @@ async function readResponse<T>(res: Response): Promise<T> {
   return data;
 }
 
-export async function request<T>(path: string, options?: RequestInit, isCurrent = () => true): Promise<T> {
-  const res = await fetch(`${API_BASE}${path}`, {
+function fetchApi(path: string, options?: RequestInit): Promise<Response> {
+  return fetch(`${API_BASE}${path}`, {
     ...options,
     headers: {
       'Content-Type': 'application/json',
@@ -52,9 +52,12 @@ export async function request<T>(path: string, options?: RequestInit, isCurrent 
     },
     credentials: 'include',
   });
+}
 
+export async function request<T>(path: string, options?: RequestInit, canRedirectToLogin = () => true): Promise<T> {
+  const res = await fetchApi(path, options);
   if (res.status === 401) {
-    if (isCurrent()) window.location.hash = '#/login';
+    if (canRedirectToLogin()) window.location.hash = '#/login';
     throw new Error('Not authenticated');
   }
 
@@ -63,15 +66,5 @@ export async function request<T>(path: string, options?: RequestInit, isCurrent 
 
 // Like request() but doesn't redirect to login on 401 (for endpoints that support optional auth)
 export async function requestNoAuthRedirect<T>(path: string, options?: RequestInit): Promise<T> {
-  const res = await fetch(`${API_BASE}${path}`, {
-    ...options,
-    headers: {
-      'Content-Type': 'application/json',
-      ...authHeaders(),
-      ...options?.headers,
-    },
-    credentials: 'include',
-  });
-
-  return readResponse<T>(res);
+  return readResponse<T>(await fetchApi(path, options));
 }

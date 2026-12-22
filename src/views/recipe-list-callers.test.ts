@@ -1,10 +1,10 @@
 import { afterEach, beforeAll, beforeEach, expect, it, vi } from 'vitest';
 import { foods, recipes, setToken } from '../api';
 import { setGuestMode } from '../local-db';
-import { route, startRouter } from '../router';
+import { navigate, route, startRouter } from '../router';
 import { setState } from '../state';
 import { deferred, food } from '../test/food-search-fixtures';
-import { signInAs } from '../test/recipe-fixtures';
+import { recipeSummary, signInAs } from '../test/recipe-fixtures';
 import { change, click, go } from '../test/recipe-editor-fixtures';
 import type { Recipe } from '../types';
 import { recipeEditView, recipesView } from './recipes';
@@ -125,6 +125,31 @@ it('a late read cannot change the departed Recipes list', async () => {
   await settle();
   expect(old.innerHTML).toBe(before);
   expect(window.location.hash).toBe('#/other');
+});
+
+it('a Recipes response after navigation cannot warm search or render', async () => {
+  const userId = 90173;
+  signInAs(userId);
+  const oldRead = deferred<Response>();
+  vi.stubGlobal('fetch', vi.fn().mockReturnValueOnce(oldRead.promise));
+  go('/recipes');
+  const oldList = document.querySelector('#recipe-list')!;
+  expect(fetch).toHaveBeenCalledTimes(1);
+
+  navigate('#/other');
+  expect(window.location.hash).toBe('#/other');
+  oldRead.resolve(Response.json({
+    userId,
+    recipes: [recipeSummary(41, userId, 'Departed Oats')],
+  }));
+
+  // Fetch and JSON continuations run before the browser's queued hashchange.
+  for (let turn = 0; turn < 16; turn++) await Promise.resolve();
+  expect(oldList.isConnected).toBe(true);
+  expect({
+    matches: recipes.savedMatches('departed').map(recipe => recipe.name),
+    displayed: oldList.querySelector('.food-item-name')?.textContent,
+  }).toEqual({ matches: [], displayed: undefined });
 });
 
 it('a retained departed Recipes row cannot navigate to its editor', async () => {
