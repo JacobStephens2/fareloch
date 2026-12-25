@@ -45,6 +45,7 @@ it.each([
       waist_inches: hasWaist ? 31.4 : null, notes: 'Legacy entry', created_at: '2026-11-03 07:00:00',
     });
     expect(db.prepare('SELECT target_waist_inches FROM users').get()).toEqual({ target_waist_inches: null });
+    expect(db.prepare('SELECT token_version FROM users WHERE id = 1').get()).toEqual({ token_version: 0 });
     db.prepare('UPDATE weight_logs SET waist_inches = 30.8 WHERE id = 1').run();
     const newReading = db.prepare("INSERT INTO weight_logs (user_id, date, waist_inches) VALUES (1, '2026-11-04', 31.25)").run();
     expect(newReading.lastInsertRowid).toBe(41);

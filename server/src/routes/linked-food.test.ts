@@ -46,7 +46,7 @@ function addUser(email: string, firstName: string): number {
 }
 
 function tokenFor(userId: number, email: string, firstName: string): string {
-  return signToken({ userId, email, firstName });
+  return signToken({ userId, email, firstName, tokenVersion: 0 });
 }
 
 function addFood(userId: number | null, name: string, brand: string | null, calories: number): number {

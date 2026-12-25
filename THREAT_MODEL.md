@@ -24,7 +24,7 @@ This states what Fareloch protects, who can reach it, and which risks are accept
 
 ## Boundaries this project enforces
 
-- **Authentication.** `server/src/middleware/auth.ts` verifies a JWT signed with `JWT_SECRET` (30-day expiry) from the `token` cookie (`httpOnly`, `SameSite=Strict`, `Secure` in production) or a Bearer header. `requireAuth` guards every route outside the anonymous list above; `daily-checks.ts` applies it with `router.use`.
+- **Authentication.** `server/src/middleware/auth.ts` verifies a JWT signed with `JWT_SECRET` (30-day expiry) from the `token` cookie (`httpOnly`, `SameSite=Strict`, `Secure` in production) or a Bearer header, and accepts it only while its token version matches the account (`server/src/account-auth.ts`). Password change, completed password recovery, and logout advance that version. Logout stays anonymous: it clears the cookie, and advances the version only for the account identified by a presented login token whose version is still current. `requireAuth` guards every route outside the anonymous list above; `daily-checks.ts` applies it with `router.use`.
 - **Account isolation.** Every stored read and write binds the caller's `userId` from the verified token into the SQL (`food-storage.ts`, `meal-log.ts`, `signed-in-recipe.ts`, `weight-mutations.ts`, `profile.ts`). Ids in the URL or body never select another account's rows.
 - **Credentials and tokens.** Passwords are bcrypt-hashed; verification and reset tokens are 32 random bytes from `crypto.randomBytes` (`server/src/account-auth.ts`).
 - **Abuse limits.** `express-rate-limit` in `server/src/index.ts` caps login, register and forgot-password at 10 requests a minute and all of `/api` at 120.

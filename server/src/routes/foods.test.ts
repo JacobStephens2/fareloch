@@ -72,7 +72,7 @@ function addUser(email: string, firstName: string): number {
 }
 
 function tokenFor(userId: number, email: string, firstName: string): string {
-  return signToken({ userId, email, firstName });
+  return signToken({ userId, email, firstName, tokenVersion: 0 });
 }
 
 async function postSave(token: string | null, body: unknown) {

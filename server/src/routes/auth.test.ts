@@ -59,8 +59,8 @@ beforeEach(() => {
   `);
   userId = Number(insert.run('person@example.com', passwordHash, 'Person').lastInsertRowid);
   otherId = Number(insert.run('other@example.com', passwordHash, 'Other').lastInsertRowid);
-  token = signToken({ userId, email: 'person@example.com', firstName: 'Person' });
-  otherToken = signToken({ userId: otherId, email: 'other@example.com', firstName: 'Other' });
+  token = signToken({ userId, email: 'person@example.com', firstName: 'Person', tokenVersion: 0 });
+  otherToken = signToken({ userId: otherId, email: 'other@example.com', firstName: 'Other', tokenVersion: 0 });
 });
 
 afterEach(() => {
@@ -262,15 +262,15 @@ it.each(['GET', 'PUT'])('preserves %s authentication checks before reading or wr
   expect(await profile()).toEqual(before);
 });
 
-it('keeps missing current-user reads at 404 and missing Profile updates at the generic 500', async () => {
+it('rejects current-user reads and Profile updates when the login token no longer matches an account', async () => {
   const otherBefore = await profile(undefined, otherToken);
   getDb().prepare('DELETE FROM users WHERE id = ?').run(userId);
   const read = await request('GET', '/me');
-  expect(read.status).toBe(404);
-  expect(await read.json()).toEqual({ error: 'User not found' });
+  expect(read.status).toBe(401);
+  expect(await read.json()).toEqual({ error: 'Invalid or expired token' });
   const update = await request('PUT', '/me', { firstName: 'Missing', targetCalories: 2000 });
-  expect(update.status).toBe(500);
-  expect(await update.json()).toEqual({ error: 'Update failed' });
+  expect(update.status).toBe(401);
+  expect(await update.json()).toEqual({ error: 'Invalid or expired token' });
   expect(await profile(undefined, otherToken)).toEqual(otherBefore);
 });
 
@@ -338,20 +338,58 @@ it('allows at most one concurrent password reset for the same token', async () =
   expect([first.status, second.status].sort()).toEqual([200, 400]);
 });
 
-it('returns 404 when the authenticated account is missing on change-password or resend-verification', async () => {
-  vi.spyOn(console, 'error').mockImplementation(() => {});
+it('rejects change-password and resend-verification when the login token no longer matches an account', async () => {
   getDb().prepare('DELETE FROM users WHERE id = ?').run(userId);
 
   const change = await request('POST', '/change-password', {
     currentPassword: password,
     newPassword: 'updated-password',
   });
-  expect(change.status).toBe(404);
-  expect(await change.json()).toEqual({ error: 'User not found' });
+  expect(change.status).toBe(401);
+  expect(await change.json()).toEqual({ error: 'Invalid or expired token' });
 
   const resend = await request('POST', '/resend-verification');
-  expect(resend.status).toBe(404);
-  expect(await resend.json()).toEqual({ error: 'User not found' });
+  expect(resend.status).toBe(401);
+  expect(await resend.json()).toEqual({ error: 'Invalid or expired token' });
+});
+
+it('logout advances the token version of the account identified by the presented login token', async () => {
+  const login = await request('POST', '/login', { email: 'person@example.com', password }, null);
+  expect(login.status).toBe(200);
+  const issued = (await login.json() as { token: string }).token;
+  const cookie = login.headers.get('set-cookie')!.split(';')[0];
+
+  const loggedOut = await fetch(`${base}/logout`, {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/json',
+      Authorization: `Bearer ${issued}`,
+      Cookie: cookie,
+    },
+    body: JSON.stringify({ userId: otherId }),
+  });
+  expect(loggedOut.status).toBe(200);
+  expect(loggedOut.headers.get('set-cookie')).toContain('Max-Age=0');
+  expect((await request('GET', '/me', undefined, issued)).status).toBe(401);
+  expect((await request('GET', '/me', undefined, otherToken)).status).toBe(200);
+
+  const again = await request('POST', '/login', { email: 'person@example.com', password }, null);
+  const replacement = (await again.json() as { token: string }).token;
+  expect((await request('GET', '/me', undefined, replacement)).status).toBe(200);
+
+  const stale = await fetch(`${base}/logout`, {
+    method: 'POST',
+    headers: { Authorization: `Bearer ${issued}` },
+  });
+  expect(stale.status).toBe(200);
+  expect((await request('GET', '/me', undefined, replacement)).status).toBe(200);
+
+  const cookieOnly = await fetch(`${base}/logout`, {
+    method: 'POST',
+    headers: { Cookie: again.headers.get('set-cookie')!.split(';')[0] },
+  });
+  expect(cookieOnly.status).toBe(200);
+  expect((await request('GET', '/me', undefined, replacement)).status).toBe(401);
 });
 
 it('matches login cookie Secure policy when clearing the token cookie on logout', async () => {

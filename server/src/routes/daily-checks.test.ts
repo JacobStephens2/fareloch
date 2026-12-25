@@ -32,7 +32,7 @@ beforeEach(() => {
     const result = getDb().prepare(
       'INSERT INTO users (email, password_hash, first_name) VALUES (?, ?, ?)'
     ).run(email, 'hash', 'Habits');
-    return signToken({ userId: Number(result.lastInsertRowid), email, firstName: 'Habits' });
+    return signToken({ userId: Number(result.lastInsertRowid), email, firstName: 'Habits', tokenVersion: 0 });
   });
 });
 

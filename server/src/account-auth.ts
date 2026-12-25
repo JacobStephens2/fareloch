@@ -75,6 +75,10 @@ export type ResetPasswordResult =
   | { kind: 'invalid-input'; error: string }
   | { kind: 'invalid-token' };
 
+export type LogoutResult =
+  | { kind: 'logged-out' }
+  | { kind: 'not-current' };
+
 export interface AccountAuth {
   register(input: unknown, userAgent?: string): Promise<RegisterResult>;
   login(input: unknown): Promise<LoginResult>;
@@ -83,6 +87,18 @@ export interface AccountAuth {
   resendVerification(userId: number): Promise<ResendVerificationResult>;
   forgotPassword(input: unknown): Promise<ForgotPasswordResult>;
   resetPassword(input: unknown): Promise<ResetPasswordResult>;
+  logout(userId: number, tokenVersion: number): LogoutResult;
+}
+
+export function accountAcceptsLoginToken(
+  db: Database.Database,
+  userId: number,
+  tokenVersion: number,
+): boolean {
+  const row = db.prepare('SELECT token_version FROM users WHERE id = ?').get(userId) as
+    | { token_version: number }
+    | undefined;
+  return row?.token_version === tokenVersion;
 }
 
 const HTML_ESCAPE_MAP: Record<string, string> = {
@@ -306,10 +322,15 @@ export function createAccountAuth(deps: AccountAuthDeps): AccountAuth {
       await reportMailError('admin-notification', error);
     }
 
+    const current = db.prepare('SELECT token_version FROM users WHERE id = ?').get(created.user.id) as
+      | { token_version: number }
+      | undefined;
+    if (!current) throw new Error('User not found');
     const token = deps.signToken({
       userId: created.user.id,
       email: created.user.email,
       firstName: created.user.firstName,
+      tokenVersion: current.token_version,
     });
     return { kind: 'registered', user: created.user, token };
   }
@@ -336,7 +357,10 @@ export function createAccountAuth(deps: AccountAuthDeps): AccountAuth {
     }
 
     const user = readProfile(db, row.id);
-    if (!user) {
+    const current = db.prepare('SELECT password_hash, token_version FROM users WHERE id = ?').get(row.id) as
+      | { password_hash: string; token_version: number }
+      | undefined;
+    if (!user || !current || current.password_hash !== row.password_hash) {
       return { kind: 'invalid-credentials' };
     }
 
@@ -344,6 +368,7 @@ export function createAccountAuth(deps: AccountAuthDeps): AccountAuth {
       userId: user.id,
       email: user.email,
       firstName: user.firstName,
+      tokenVersion: current.token_version,
     });
     return { kind: 'logged-in', user, token };
   }
@@ -374,12 +399,14 @@ export function createAccountAuth(deps: AccountAuthDeps): AccountAuth {
     }
 
     const hash = await bcrypt.hash(newPassword, bcryptRounds);
-    const updated = db.prepare('UPDATE users SET password_hash = ? WHERE id = ?').run(hash, userId);
-    if (updated.changes === 0) {
-      return { kind: 'user-not-found' };
+    const updated = db.prepare(
+      'UPDATE users SET password_hash = ?, token_version = token_version + 1 WHERE id = ? AND password_hash = ?'
+    ).run(hash, userId, user.password_hash);
+    if (updated.changes === 1) {
+      return { kind: 'changed' };
     }
-
-    return { kind: 'changed' };
+    const stillThere = db.prepare('SELECT id FROM users WHERE id = ?').get(userId);
+    return stillThere ? { kind: 'incorrect-password' } : { kind: 'user-not-found' };
   }
 
   function verifyEmail(input: unknown): VerifyEmailResult {
@@ -507,12 +534,26 @@ export function createAccountAuth(deps: AccountAuthDeps): AccountAuth {
         return { kind: 'invalid-token' };
       }
 
-      const updated = db.prepare('UPDATE users SET password_hash = ? WHERE id = ?').run(hash, record.user_id);
+      const updated = db.prepare(
+        'UPDATE users SET password_hash = ?, token_version = token_version + 1 WHERE id = ?'
+      ).run(hash, record.user_id);
       if (updated.changes !== 1) {
         throw new Error('User not found');
       }
       return { kind: 'reset' };
     }).immediate();
+  }
+
+  function logout(userId: number, tokenVersion: number): LogoutResult {
+    if (!Number.isInteger(userId) || !Number.isInteger(tokenVersion)) {
+      return { kind: 'not-current' };
+    }
+    const db = resolveDb();
+    // A superseded login token must not advance the version, or it could end the replacement session.
+    const updated = db.prepare(
+      'UPDATE users SET token_version = token_version + 1 WHERE id = ? AND token_version = ?'
+    ).run(userId, tokenVersion);
+    return updated.changes === 1 ? { kind: 'logged-out' } : { kind: 'not-current' };
   }
 
   return {
@@ -523,5 +564,6 @@ export function createAccountAuth(deps: AccountAuthDeps): AccountAuth {
     resendVerification,
     forgotPassword,
     resetPassword,
+    logout,
   };
 }
