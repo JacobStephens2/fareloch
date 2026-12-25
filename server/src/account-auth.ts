@@ -75,6 +75,10 @@ export type ResetPasswordResult =
   | { kind: 'invalid-input'; error: string }
   | { kind: 'invalid-token' };
 
+export type LogoutResult =
+  | { kind: 'logged-out' }
+  | { kind: 'not-current' };
+
 export interface AccountAuth {
   register(input: unknown, userAgent?: string): Promise<RegisterResult>;
   login(input: unknown): Promise<LoginResult>;
@@ -83,6 +87,18 @@ export interface AccountAuth {
   resendVerification(userId: number): Promise<ResendVerificationResult>;
   forgotPassword(input: unknown): Promise<ForgotPasswordResult>;
   resetPassword(input: unknown): Promise<ResetPasswordResult>;
+  logout(userId: number, tokenVersion: number): LogoutResult;
+}
+
+export function accountAcceptsLoginToken(
+  db: Database.Database,
+  userId: number,
+  tokenVersion: number,
+): boolean {
+  const row = db.prepare('SELECT token_version FROM users WHERE id = ?').get(userId) as
+    | { token_version: number }
+    | undefined;
+  return row?.token_version === tokenVersion;
 }
 
 const HTML_ESCAPE_MAP: Record<string, string> = {
@@ -251,9 +267,9 @@ export function createAccountAuth(deps: AccountAuthDeps): AccountAuth {
     // Hash strictly before entering the write transaction so SQLite write locks stay brief.
     const passwordHash = await bcrypt.hash(password, bcryptRounds);
 
-    let created: { taken: true } | { taken: false; user: Profile; verifyToken: string };
+    let created: { taken: true } | { taken: false; user: Profile; verifyToken: string; tokenVersion: number };
     try {
-      created = db.transaction((): { taken: true } | { taken: false; user: Profile; verifyToken: string } => {
+      created = db.transaction((): { taken: true } | { taken: false; user: Profile; verifyToken: string; tokenVersion: number } => {
         const duplicate = db.prepare('SELECT id FROM users WHERE email = ?').get(email);
         if (duplicate) return { taken: true };
 
@@ -265,8 +281,11 @@ export function createAccountAuth(deps: AccountAuthDeps): AccountAuth {
         const verifyToken = issueToken(db, 'email_verification_tokens', userId, now, VERIFICATION_TOKEN_TTL_MS);
 
         const user = readProfile(db, userId);
-        if (!user) throw new Error('User not found');
-        return { taken: false, user, verifyToken };
+        const stored = db.prepare('SELECT token_version FROM users WHERE id = ?').get(userId) as
+          | { token_version: number }
+          | undefined;
+        if (!user || !stored) throw new Error('User not found');
+        return { taken: false, user, verifyToken, tokenVersion: stored.token_version };
       }).immediate();
     } catch (error) {
       if (isUniqueConstraintError(error)) {
@@ -310,6 +329,7 @@ export function createAccountAuth(deps: AccountAuthDeps): AccountAuth {
       userId: created.user.id,
       email: created.user.email,
       firstName: created.user.firstName,
+      tokenVersion: created.tokenVersion,
     });
     return { kind: 'registered', user: created.user, token };
   }
@@ -340,10 +360,18 @@ export function createAccountAuth(deps: AccountAuthDeps): AccountAuth {
       return { kind: 'invalid-credentials' };
     }
 
+    const current = db.prepare('SELECT token_version FROM users WHERE id = ?').get(row.id) as
+      | { token_version: number }
+      | undefined;
+    if (!current) {
+      return { kind: 'invalid-credentials' };
+    }
+
     const token = deps.signToken({
       userId: user.id,
       email: user.email,
       firstName: user.firstName,
+      tokenVersion: current.token_version,
     });
     return { kind: 'logged-in', user, token };
   }
@@ -374,7 +402,9 @@ export function createAccountAuth(deps: AccountAuthDeps): AccountAuth {
     }
 
     const hash = await bcrypt.hash(newPassword, bcryptRounds);
-    const updated = db.prepare('UPDATE users SET password_hash = ? WHERE id = ?').run(hash, userId);
+    const updated = db.prepare(
+      'UPDATE users SET password_hash = ?, token_version = token_version + 1 WHERE id = ?'
+    ).run(hash, userId);
     if (updated.changes === 0) {
       return { kind: 'user-not-found' };
     }
@@ -507,12 +537,26 @@ export function createAccountAuth(deps: AccountAuthDeps): AccountAuth {
         return { kind: 'invalid-token' };
       }
 
-      const updated = db.prepare('UPDATE users SET password_hash = ? WHERE id = ?').run(hash, record.user_id);
+      const updated = db.prepare(
+        'UPDATE users SET password_hash = ?, token_version = token_version + 1 WHERE id = ?'
+      ).run(hash, record.user_id);
       if (updated.changes !== 1) {
         throw new Error('User not found');
       }
       return { kind: 'reset' };
     }).immediate();
+  }
+
+  function logout(userId: number, tokenVersion: number): LogoutResult {
+    if (!Number.isInteger(userId) || !Number.isInteger(tokenVersion)) {
+      return { kind: 'not-current' };
+    }
+    const db = resolveDb();
+    // A superseded login token must not advance the version, or it could end the replacement session.
+    const updated = db.prepare(
+      'UPDATE users SET token_version = token_version + 1 WHERE id = ? AND token_version = ?'
+    ).run(userId, tokenVersion);
+    return updated.changes === 1 ? { kind: 'logged-out' } : { kind: 'not-current' };
   }
 
   return {
@@ -523,5 +567,6 @@ export function createAccountAuth(deps: AccountAuthDeps): AccountAuth {
     resendVerification,
     forgotPassword,
     resetPassword,
+    logout,
   };
 }

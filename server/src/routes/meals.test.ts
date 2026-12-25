@@ -46,8 +46,8 @@ beforeEach(() => {
              (21, 2, 'Other recipe', 2, 200.66, 32.22, 12.36, 4.88);
     INSERT INTO recipe_ingredients (recipe_id, food_id, servings) VALUES (20, 10, 2);
   `);
-  token = signToken({ userId: 1, email: 'meals@example.com', firstName: 'Meals' });
-  otherToken = signToken({ userId: 2, email: 'other@example.com', firstName: 'Other' });
+  token = signToken({ userId: 1, email: 'meals@example.com', firstName: 'Meals', tokenVersion: 0 });
+  otherToken = signToken({ userId: 2, email: 'other@example.com', firstName: 'Other', tokenVersion: 0 });
 });
 
 afterEach(() => {

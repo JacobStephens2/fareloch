@@ -8,6 +8,7 @@ import {
 import { getDb } from '../db.js';
 import {
   clearTokenCookie,
+  presentedLoginToken,
   requireAuth,
   setTokenCookie,
   signToken,
@@ -170,7 +171,9 @@ export function createAuthRouter(deps: AuthRouterDeps = {}): Router {
   });
 
   // Logout
-  router.post('/logout', (_req: Request, res: Response) => {
+  router.post('/logout', (req: Request, res: Response) => {
+    const presented = presentedLoginToken(req);
+    if (presented) accountAuth.logout(presented.userId, presented.tokenVersion);
     clearTokenCookie(res);
     res.json({ success: true });
   });

@@ -41,9 +41,9 @@ beforeEach(() => {
     'INSERT INTO users (email, password_hash, first_name) VALUES (?, ?, ?)'
   );
   const result = insertUser.run('waist@example.com', 'hash', 'Waist');
-  token = signToken({ userId: Number(result.lastInsertRowid), email: 'waist@example.com', firstName: 'Waist' });
+  token = signToken({ userId: Number(result.lastInsertRowid), email: 'waist@example.com', firstName: 'Waist', tokenVersion: 0 });
   const other = insertUser.run('other@example.com', 'hash', 'Other');
-  otherToken = signToken({ userId: Number(other.lastInsertRowid), email: 'other@example.com', firstName: 'Other' });
+  otherToken = signToken({ userId: Number(other.lastInsertRowid), email: 'other@example.com', firstName: 'Other', tokenVersion: 0 });
 });
 
 afterEach(() => {

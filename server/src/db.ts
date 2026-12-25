@@ -42,6 +42,7 @@ function initSchema() {
       id INTEGER PRIMARY KEY AUTOINCREMENT,
       email TEXT UNIQUE NOT NULL,
       password_hash TEXT NOT NULL,
+      token_version INTEGER NOT NULL DEFAULT 0,
       first_name TEXT NOT NULL,
       email_verified INTEGER DEFAULT 0,
       height_inches REAL,
@@ -188,6 +189,9 @@ function initSchema() {
       ALTER TABLE users ADD COLUMN workout_target_protein_g INTEGER DEFAULT 170;
       ALTER TABLE users ADD COLUMN workout_target_fat_g INTEGER DEFAULT 80;
     `);
+  }
+  if (!userColNames.includes('token_version')) {
+    db.exec('ALTER TABLE users ADD COLUMN token_version INTEGER NOT NULL DEFAULT 0');
   }
 
   const mealCols = db.prepare("PRAGMA table_info(meal_logs)").all() as any[];

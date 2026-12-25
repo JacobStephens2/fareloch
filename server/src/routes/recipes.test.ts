@@ -43,7 +43,7 @@ beforeEach(() => {
     INSERT INTO recipe_ingredients (id, recipe_id, food_id, servings, qty, unit_label)
       VALUES (30, 20, 10, 2, 80, 'g'), (31, 20, 10, 3, 120, 'g');
   `);
-  token = signToken({ userId: 1, email: 'recipe@example.com', firstName: 'Recipe' });
+  token = signToken({ userId: 1, email: 'recipe@example.com', firstName: 'Recipe', tokenVersion: 0 });
 });
 
 afterEach(() => vi.restoreAllMocks());
@@ -153,7 +153,7 @@ it.each([
   { method: 'DELETE', suffix: '' },
 ])('maps missing and other-user identities to not found for $method', async ({ method, suffix }) => {
   const before = storedRecipes(getDb());
-  const otherToken = signToken({ userId: 2, email: 'other@example.com', firstName: 'Other' });
+  const otherToken = signToken({ userId: 2, email: 'other@example.com', firstName: 'Other', tokenVersion: 0 });
   for (const [id, auth] of [['20', otherToken], ['999999', token], ['20suffix', token]]) {
     const body = method === 'GET' ? undefined : { name: 'Forbidden', ingredients: [] };
     expect(await request(method, `/${id}${suffix}`, body, auth))

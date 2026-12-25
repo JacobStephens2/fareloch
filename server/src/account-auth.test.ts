@@ -504,3 +504,121 @@ it('validates untrusted register inputs, defaults missing userAgent to unknown, 
   expect(committedBeforeMail).toBe(true);
   expect(sentMail[1].text).toContain('Device: unknown');
 });
+
+function versionedAuth() {
+  return makeAuth({
+    signToken: (payload) => `issued:${payload.tokenVersion}`,
+  });
+}
+
+it('includes the account token version in each newly issued login token', async () => {
+  const auth = versionedAuth();
+  const registered = await auth.register({
+    email: 'version@example.com',
+    password: 'password123',
+    firstName: 'Version',
+  });
+  expect(registered.kind).toBe('registered');
+  if (registered.kind !== 'registered') throw new Error('Expected registered');
+  expect(registered.token).toBe('issued:0');
+
+  const loggedIn = await auth.login({ email: 'version@example.com', password: 'password123' });
+  expect(loggedIn).toEqual({
+    kind: 'logged-in',
+    user: registered.user,
+    token: 'issued:0',
+  });
+});
+
+it('advances the token version on password change and leaves it unchanged when the change is rejected', async () => {
+  const auth = versionedAuth();
+  const registered = await auth.register({
+    email: 'change-version@example.com',
+    password: 'password123',
+    firstName: 'Change',
+  });
+  if (registered.kind !== 'registered') throw new Error('Expected registered');
+
+  expect(await auth.changePassword(registered.user.id, {
+    currentPassword: 'wrong-password',
+    newPassword: 'new-password-1',
+  })).toEqual({ kind: 'incorrect-password' });
+  expect(await auth.login({ email: 'change-version@example.com', password: 'password123' })).toMatchObject({
+    kind: 'logged-in',
+    token: 'issued:0',
+  });
+
+  expect(await auth.changePassword(registered.user.id, {
+    userId: 999999,
+    currentPassword: 'password123',
+    newPassword: 'new-password-1',
+  })).toEqual({ kind: 'changed' });
+  expect(await auth.login({ email: 'change-version@example.com', password: 'password123' })).toEqual({
+    kind: 'invalid-credentials',
+  });
+  expect(await auth.login({ email: 'change-version@example.com', password: 'new-password-1' })).toMatchObject({
+    kind: 'logged-in',
+    token: 'issued:1',
+  });
+});
+
+it('advances the token version when password recovery completes and not when the reset token is rejected', async () => {
+  const auth = versionedAuth();
+  const registered = await auth.register({
+    email: 'recover-version@example.com',
+    password: 'password123',
+    firstName: 'Recover',
+  });
+  if (registered.kind !== 'registered') throw new Error('Expected registered');
+  sentMail = [];
+
+  expect(await auth.forgotPassword({ email: 'recover-version@example.com' })).toEqual({ kind: 'accepted' });
+  const resetToken = sentMail[0].html?.match(/reset-password\?token=([a-f0-9]+)/)?.[1];
+  expect(resetToken).toBeTruthy();
+
+  expect(await auth.resetPassword({ token: resetToken, password: 'short' })).toEqual({
+    kind: 'invalid-input',
+    error: 'Password must be at least 8 characters',
+  });
+  expect(await auth.login({ email: 'recover-version@example.com', password: 'password123' })).toMatchObject({
+    kind: 'logged-in',
+    token: 'issued:0',
+  });
+
+  expect(await auth.resetPassword({ token: resetToken, password: 'recovered-password' })).toEqual({ kind: 'reset' });
+  expect(await auth.login({ email: 'recover-version@example.com', password: 'password123' })).toEqual({
+    kind: 'invalid-credentials',
+  });
+  expect(await auth.login({ email: 'recover-version@example.com', password: 'recovered-password' })).toMatchObject({
+    kind: 'logged-in',
+    token: 'issued:1',
+  });
+});
+
+it('logout advances the token version only for a presented current version', async () => {
+  const auth = versionedAuth();
+  const alice = await auth.register({ email: 'alice-version@example.com', password: 'password123', firstName: 'Alice' });
+  const bob = await auth.register({ email: 'bob-version@example.com', password: 'bob-password', firstName: 'Bob' });
+  if (alice.kind !== 'registered' || bob.kind !== 'registered') throw new Error('Expected registered');
+
+  expect(auth.logout(alice.user.id, 0)).toEqual({ kind: 'logged-out' });
+  expect(await auth.login({ email: 'alice-version@example.com', password: 'password123' })).toMatchObject({
+    kind: 'logged-in',
+    token: 'issued:1',
+  });
+  expect(await auth.login({ email: 'bob-version@example.com', password: 'bob-password' })).toMatchObject({
+    kind: 'logged-in',
+    token: 'issued:0',
+  });
+
+  expect(auth.logout(alice.user.id, 0)).toEqual({ kind: 'not-current' });
+  expect(auth.logout(999999, 0)).toEqual({ kind: 'not-current' });
+  expect(await auth.login({ email: 'alice-version@example.com', password: 'password123' })).toMatchObject({
+    kind: 'logged-in',
+    token: 'issued:1',
+  });
+  expect(await auth.login({ email: 'bob-version@example.com', password: 'bob-password' })).toMatchObject({
+    kind: 'logged-in',
+    token: 'issued:0',
+  });
+});
