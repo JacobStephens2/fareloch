@@ -5,6 +5,7 @@ import { scannerAdapter } from '../test/barcode-scanner-fixtures';
 
 let adapter: ReturnType<typeof scannerAdapter>;
 const barcode = vi.fn();
+const recent = vi.fn();
 const quickLog = vi.fn();
 const create = vi.fn();
 const custom = vi.fn();
@@ -17,12 +18,13 @@ beforeEach(async () => {
   vi.resetModules();
   vi.useFakeTimers();
   adapter = scannerAdapter();
+  recent.mockReset().mockResolvedValue({ foods: [] });
   barcode.mockReset().mockResolvedValue({ food: food('Scanned apple') });
   quickLog.mockReset();
   create.mockReset();
   custom.mockReset().mockResolvedValue({ foods: [] });
   vi.doMock('../api', () => ({
-    foods: { recent: vi.fn().mockResolvedValue({ foods: [] }), barcode, custom, create },
+    foods: { recent, barcode, custom, create },
     meals: { quickLog }, recipes: {},
   }));
   vi.doMock('html5-qrcode', async () => ({ Html5Qrcode: await adapter.loadScanner() }));
@@ -90,6 +92,37 @@ it('Log Food looks up an accepted barcode only after camera release and presents
   expect(document.querySelector('#tab-content')!.textContent).toBe('Found: Scanned apple');
 });
 
+it('closing the scanner without a decode preserves the Quick Add draft', async () => {
+  click('[data-tab="quick"]');
+  const name = document.querySelector<HTMLInputElement>('#quick-name')!;
+  name.value = 'Afternoon snack';
+  click('#scan-btn');
+  await settle();
+  click('#scanner-close');
+  await settle();
+  expect(document.querySelector('#quick-name')).toBe(name);
+  expect(name.value).toBe('Afternoon snack');
+  expect(barcode).not.toHaveBeenCalled();
+});
+
+it('accepted scans publish in completion order within the same Log Food session', async () => {
+  const first = deferred<{ food: ReturnType<typeof food> }>();
+  barcode.mockReturnValueOnce(first.promise).mockRejectedValueOnce(new Error('No match'));
+  click('#scan-btn');
+  await settle();
+  adapter.instances[0].decode('first');
+  await settle();
+  click('#scan-btn');
+  await settle();
+  adapter.instances[1].decode('second');
+  await settle();
+  expect(document.querySelector('#tab-content')!.textContent).toBe('No product found for barcode second');
+  first.resolve({ food: food('First apple') });
+  await settle();
+  expect(document.querySelector('#tab-content')!.textContent).toBe('Found: First apple');
+  expect(document.querySelector('#modal-food-name')!.textContent).toBe('First apple');
+});
+
 it.each(['success', 'failure'])('barcode lookup %s belongs to the live Log Food mount across tab changes', async outcome => {
   const lookup = deferred<{ food: ReturnType<typeof food> }>();
   barcode.mockReturnValueOnce(lookup.promise);
@@ -105,6 +138,28 @@ it.each(['success', 'failure'])('barcode lookup %s belongs to the live Log Food 
     ? 'Found: Scanned <apple>' : 'No product found for barcode captured-<code>');
   expect(document.querySelector('#tab-content apple, #tab-content code')).toBeNull();
   if (outcome === 'success') expect(document.querySelector('#modal-food-name')!.textContent).toBe('Scanned <apple>');
+});
+
+it.each(['success', 'failure'])('lookup %s displaces Search resumed during the scan and ignores its late Recent rows', async outcome => {
+  const lookup = deferred<{ food: ReturnType<typeof food> }>();
+  const pending = deferred<{ foods: ReturnType<typeof food>[] }>();
+  barcode.mockReturnValueOnce(lookup.promise);
+  click('#scan-btn');
+  await settle();
+  adapter.instances[0].decode('12345');
+  await settle();
+  click('[data-tab="quick"]');
+  recent.mockReturnValueOnce(pending.promise);
+  click('[data-tab="search"]');
+  expect(document.querySelector('#tab-content')!.textContent).toBe('Loading...');
+  if (outcome === 'success') lookup.resolve({ food: food('Scanned apple') });
+  else lookup.reject(new Error('No match'));
+  await settle();
+  pending.resolve({ foods: [food('Obsolete pear')] });
+  await settle();
+  expect(document.querySelector('#tab-content')!.textContent).toBe(outcome === 'success'
+    ? 'Found: Scanned apple' : 'No product found for barcode 12345');
+  expect(document.querySelector('#food-detail-modal')!.classList.contains('hidden')).toBe(outcome === 'failure');
 });
 
 it.each(['quick', 'custom'] as const)('barcode feedback retires retained %s controls while its Log Food parent stays live', async kind => {
