@@ -371,18 +371,21 @@ it.each(['recent', 'custom'] as const)('%s retained saved row stays inert after 
   expect(document.querySelector('#quick-form')).not.toBeNull();
 });
 
-const savedBarcodeCases = (['recent', 'custom'] as const).flatMap(tab =>
+const savedBarcodeCases = (['search', 'recent', 'custom'] as const).flatMap(tab =>
   (['success', 'empty', 'failure'] as const).flatMap(outcome =>
     (['pending', 'found', 'missing'] as const).map(barcode => ({ tab, outcome, barcode }))));
 
 it.each(savedBarcodeCases)('$tab late $outcome leaves $barcode barcode feedback intact', async ({ tab, outcome, barcode }) => {
-  go('/log');
-  await vi.advanceTimersByTimeAsync(0);
   const pending = deferred<{ foods: ReturnType<typeof food>[] }>();
   const lookup = deferred<{ food: ReturnType<typeof food> }>();
-  vi.mocked(foods[tab]).mockReturnValue(pending.promise);
   vi.mocked(foods.barcode).mockReturnValue(lookup.promise);
-  click(`[data-tab="${tab}"]`);
+  if (tab === 'search') vi.mocked(foods.recent).mockReturnValueOnce(pending.promise);
+  go('/log');
+  if (tab !== 'search') {
+    await vi.advanceTimersByTimeAsync(0);
+    vi.mocked(foods[tab]).mockReturnValueOnce(pending.promise);
+    click(`[data-tab="${tab}"]`);
+  }
   const oldHost = document.querySelector('#tab-content')!.firstElementChild!;
   click('#scan-btn');
   await vi.advanceTimersByTimeAsync(0);
@@ -398,10 +401,74 @@ it.each(savedBarcodeCases)('$tab late $outcome leaves $barcode barcode feedback 
   await vi.advanceTimersByTimeAsync(0);
   expect(content.innerHTML).toBe(before);
   expect(oldHost.innerHTML).toBe(departed);
+  expect(document.querySelector('#food-search')!.classList.contains('searching')).toBe(false);
+  expect(document.querySelector('.tab.active')!.getAttribute('data-tab')).toBe(tab);
+  expect(document.querySelector('#food-detail-modal')!.classList.contains('hidden')).toBe(barcode !== 'found');
+  if (barcode === 'found') expect(document.querySelector('#modal-food-name')!.textContent).toBe('Scanned apple');
   if (barcode === 'pending') {
     lookup.resolve({ food: food('Scanned apple') });
     await vi.advanceTimersByTimeAsync(0);
   }
+});
+
+it.each(['found', 'missing'])('one Search click restores selectable Recent rows after %s feedback', async outcome => {
+  vi.mocked(foods.recent).mockResolvedValueOnce(result('Old pear')).mockResolvedValueOnce(result('Fresh pear'));
+  if (outcome === 'found') vi.mocked(foods.barcode).mockResolvedValue({ food: food('Scanned apple') });
+  else vi.mocked(foods.barcode).mockRejectedValue(new Error('Unknown'));
+  go('/log');
+  await vi.advanceTimersByTimeAsync(0);
+  const oldRow = document.querySelector<HTMLElement>('#tab-content .food-item')!;
+  click('#scan-btn');
+  await vi.advanceTimersByTimeAsync(0);
+  if (outcome === 'found') click('#modal-close');
+  expect(document.querySelector('.tab.active')!.getAttribute('data-tab')).toBe('search');
+  click('[data-tab="search"]');
+  await vi.advanceTimersByTimeAsync(0);
+  const content = document.querySelector('#tab-content')!;
+  expect(content.textContent).toContain('Fresh pear');
+  const resumed = content.querySelector<HTMLElement>('.food-item')!;
+  content.append(oldRow);
+  oldRow.click();
+  expect(document.querySelector('#food-detail-modal')!.classList.contains('hidden')).toBe(true);
+  resumed.click();
+  expect(document.querySelector('#modal-food-name')!.textContent).toBe('Fresh pear');
+});
+
+it('Search resumes the retained query once even when clicked again during debounce', async () => {
+  const pending = deferred<FoodSearchResult>();
+  vi.mocked(foods.search).mockReturnValueOnce(pending.promise).mockResolvedValueOnce(result('Fresh oats'));
+  vi.mocked(foods.barcode).mockRejectedValue(new Error('Unknown'));
+  go('/log');
+  const search = input('#food-search', 'oats');
+  await vi.advanceTimersByTimeAsync(400);
+  click('#scan-btn');
+  await vi.advanceTimersByTimeAsync(0);
+  expect(search.classList.contains('searching')).toBe(false);
+  pending.resolve(result('Old oats'));
+  await vi.advanceTimersByTimeAsync(0);
+  expect(document.querySelector('#tab-content')!.textContent).toContain('No product found');
+  click('[data-tab="search"]');
+  await vi.advanceTimersByTimeAsync(300);
+  click('[data-tab="search"]');
+  await vi.advanceTimersByTimeAsync(100);
+  expect(document.querySelector('#tab-content')!.textContent).toContain('Fresh oats');
+  expect(foods.search).toHaveBeenCalledTimes(2);
+  expect(foods.search).toHaveBeenLastCalledWith('oats', expect.any(Function));
+});
+
+it('typing over barcode feedback from Quick Add activates Search with selectable results', async () => {
+  vi.mocked(foods.barcode).mockRejectedValue(new Error('Unknown'));
+  vi.mocked(foods.search).mockResolvedValueOnce(result('Ripe pear'));
+  go('/log');
+  click('[data-tab="quick"]');
+  click('#scan-btn');
+  await vi.advanceTimersByTimeAsync(0);
+  expect(document.querySelector('#tab-content')!.textContent).toContain('No product found');
+  input('#food-search', 'pear');
+  expect(document.querySelector('.tab.active')!.getAttribute('data-tab')).toBe('search');
+  await vi.advanceTimersByTimeAsync(400);
+  click('#tab-content .food-item');
+  expect(document.querySelector('#modal-food-name')!.textContent).toBe('Ripe pear');
 });
 
 it.each(['recent', 'custom'] as const)('%s reselection gets a fresh host and ignores reversed reads', async tab => {

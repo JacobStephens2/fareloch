@@ -256,6 +256,17 @@ it('external selection retains live failure/retry and success behavior', async (
   expect(document.querySelector('#modal-food-name')!.textContent).toBe('Completed apple');
 });
 
+it('Custom Food creation restores My Foods and opens Meal add while the form is current', async () => {
+  const pending = deferred<typeof completion>();
+  await begin('custom', pending);
+  vi.mocked(foods.custom).mockResolvedValue({ foods: [completion.food] });
+  pending.resolve(completion);
+  await settle();
+  expect(document.querySelector('#modal-food-name')!.textContent).toBe('Completed apple');
+  click('#modal-close');
+  expect(document.querySelector('#tab-content .food-item-name')!.textContent).toBe('Completed apple');
+});
+
 it('pending Custom Food Cancel returns to a fresh My Foods list while accepted creation still opens Meal add', async () => {
   const pending = deferred<typeof completion>();
   await begin('custom', pending);

@@ -4,7 +4,7 @@ import type { Food, MealType, Recipe } from '../types';
 import { roundMacros, scaleMacros } from '../../server/src/nutrition';
 import { mountFoodQuantitySelection } from './food-quantity-selection';
 
-type MealSelection = { kind: 'food'; food: Food } | { kind: 'recipe'; recipe: Recipe };
+export type MealSelection = { kind: 'food'; food: Food } | { kind: 'recipe'; recipe: Recipe };
 
 // Local controls retire together; accepted writes belong to the Log Food session.
 export function mountMealAddSession(
