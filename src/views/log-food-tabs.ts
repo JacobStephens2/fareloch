@@ -18,7 +18,7 @@ export function mountLogFoodTabs(root: HTMLElement, {
   date: string;
   mealType: MealType;
   onSelect: (selection: MealSelection) => void;
-  quickLog: (kind: 'food' | 'recipe', item: Food | Recipe) => Promise<void>;
+  quickLog: (selection: MealSelection) => Promise<void>;
   recordEntry: (key: symbol, write: () => Promise<unknown>, failureMessage: string) => Promise<void>;
 }) {
   const content = root.querySelector<HTMLElement>('#tab-content')!;
@@ -70,13 +70,13 @@ export function mountLogFoodTabs(root: HTMLElement, {
       host.className = 'food-list';
       view.dispose = mountRecipeList(host, {
         kind: 'meal', read: recipes.list, onSelect: selectRecipe, isParentLive: isLive,
-        onQuickLog: recipe => quickLog('recipe', recipe),
+        onQuickLog: recipe => quickLog({ kind: 'recipe', recipe }),
       });
       return;
     }
     const actions = {
       onSelect: selectFood,
-      onQuickLog: (food: Food) => quickLog('food', food),
+      onQuickLog: (food: Food) => quickLog({ kind: 'food', food }),
       isParentLive: isLive,
     };
     view.dispose = mountSavedFoodList(host, kind === 'recent'

@@ -140,7 +140,10 @@ it.each(['success', 'failure'])('barcode lookup %s belongs to the live Log Food 
   if (outcome === 'success') expect(document.querySelector('#modal-food-name')!.textContent).toBe('Scanned <apple>');
 });
 
-it.each(['success', 'failure'])('lookup %s displaces Search resumed during the scan and ignores its late Recent rows', async outcome => {
+const resumedSearchCases = ['success', 'failure'].flatMap(outcome =>
+  ['rows', 'empty', 'failure'].map(read => ({ outcome, read })));
+
+it.each(resumedSearchCases)('lookup $outcome displaces resumed Search despite late Recent $read', async ({ outcome, read }) => {
   const lookup = deferred<{ food: ReturnType<typeof food> }>();
   const pending = deferred<{ foods: ReturnType<typeof food>[] }>();
   barcode.mockReturnValueOnce(lookup.promise);
@@ -155,11 +158,15 @@ it.each(['success', 'failure'])('lookup %s displaces Search resumed during the s
   if (outcome === 'success') lookup.resolve({ food: food('Scanned apple') });
   else lookup.reject(new Error('No match'));
   await settle();
-  pending.resolve({ foods: [food('Obsolete pear')] });
+  if (read === 'failure') pending.reject(new Error('Recent unavailable'));
+  else pending.resolve({ foods: read === 'empty' ? [] : [food('Obsolete pear')] });
   await settle();
   expect(document.querySelector('#tab-content')!.textContent).toBe(outcome === 'success'
     ? 'Found: Scanned apple' : 'No product found for barcode 12345');
+  expect(document.querySelector('#food-search')!.classList.contains('searching')).toBe(false);
+  expect(document.querySelector('.tab.active')!.getAttribute('data-tab')).toBe('search');
   expect(document.querySelector('#food-detail-modal')!.classList.contains('hidden')).toBe(outcome === 'failure');
+  if (outcome === 'success') expect(document.querySelector('#modal-food-name')!.textContent).toBe('Scanned apple');
 });
 
 it.each(['quick', 'custom'] as const)('barcode feedback retires retained %s controls while its Log Food parent stays live', async kind => {

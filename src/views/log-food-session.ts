@@ -6,7 +6,7 @@ import { mountMealAddSession, type MealSelection } from './meal-add-session';
 import { mountLogFoodTabs } from './log-food-tabs';
 import { mountBarcodeScanner } from './barcode-scanner-session';
 import { createMountedLifetime } from '../mounted-lifetime';
-import type { Food, Recipe, MealType } from '../types';
+import type { MealType } from '../types';
 
 export function mountLogFood(root: HTMLElement, date: string, mealType: MealType): () => void {
   let disposeMealAdd: (() => void) | undefined;
@@ -89,7 +89,9 @@ export function mountLogFood(root: HTMLElement, date: string, mealType: MealType
     }
   }
 
-  async function quickLog(kind: 'food' | 'recipe', { id, name }: Food | Recipe) {
+  async function quickLog(selection: MealSelection) {
+    const { kind } = selection;
+    const { id, name } = kind === 'food' ? selection.food : selection.recipe;
     const key = `${kind}:${id}`;
     if (pendingQuickLogs.has(key)) return;
     pendingQuickLogs.add(key);

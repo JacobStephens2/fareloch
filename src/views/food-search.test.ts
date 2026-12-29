@@ -401,6 +401,8 @@ it.each(savedBarcodeCases)('$tab late $outcome leaves $barcode barcode feedback 
   await vi.advanceTimersByTimeAsync(0);
   expect(content.innerHTML).toBe(before);
   expect(oldHost.innerHTML).toBe(departed);
+  expect(document.querySelector('#food-search')!.classList.contains('searching')).toBe(false);
+  expect(document.querySelector('.tab.active')!.getAttribute('data-tab')).toBe(tab);
   expect(document.querySelector('#food-detail-modal')!.classList.contains('hidden')).toBe(barcode !== 'found');
   if (barcode === 'found') expect(document.querySelector('#modal-food-name')!.textContent).toBe('Scanned apple');
   if (barcode === 'pending') {
