@@ -963,6 +963,8 @@ input, button, select, textarea {
   vertical-align: middle;
 }
 
+.food-not-known { display: block; }
+
 .food-checked {
   display: block;
   font-size: 0.6875rem;

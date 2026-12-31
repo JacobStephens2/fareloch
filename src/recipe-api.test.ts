@@ -208,3 +208,14 @@ it('keeps a newly accepted legacy list in memory when device storage cannot pers
   expect(recipes.savedMatches('oats')).toEqual([oats]);
   expect(await recipes.list()).toEqual({ userId, recipes: [oats] });
 });
+
+it('keeps the not-known flag of a summary, and accepts lists from servers that do not send it', async () => {
+  const gaps = { ...rice, ingredientsNotKnown: true };
+  vi.stubGlobal('fetch', vi.fn().mockResolvedValueOnce(list(oats, gaps)).mockResolvedValueOnce(list(oats, rice)));
+  await recipes.list();
+  expect(recipes.savedMatches('rice')).toEqual([gaps]);
+  expect(JSON.parse(localStorage.getItem(`recipe_search:${userId}`)!)[1].ingredientsNotKnown).toBe(true);
+  await recipes.list();
+  expect(recipes.savedMatches('rice')).toEqual([rice]);
+  expect(recipes.savedMatches('oats')).toEqual([oats]);
+});

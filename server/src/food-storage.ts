@@ -227,7 +227,7 @@ function barcodeForms(code: string): string[] {
 
 const providerSources = ['openfoodfacts', 'usda', 'fatsecret'];
 
-type SavedNumbers = Pick<StoredFood, NutritionColumn | 'name' | 'serving_size' | 'serving_unit' | 'source' | 'not_known' | 'fetched_at'>;
+export type SavedNumbers = Pick<StoredFood, NutritionColumn | 'name' | 'serving_size' | 'serving_unit' | 'source' | 'not_known' | 'fetched_at'>;
 
 function factsPer100(food: SavedNumbers, grams: number): NutritionFacts {
   return scaleFacts({
@@ -252,6 +252,11 @@ function isBlank(food: SavedNumbers): boolean {
 export function notKnownColumns(food: SavedNumbers): string | null {
   if (food.not_known || !isBlank(food)) return food.not_known;
   return holdsNothing(food) ? 'calories,carbs_g,protein_g,fat_g' : 'calories';
+}
+
+// Fibre and sugar are not part of a meal's macros.
+export function hasUnknownMacros(food: SavedNumbers): boolean {
+  return Boolean(notKnownColumns(food)?.split(',').some(column => ['calories', 'carbs_g', 'protein_g', 'fat_g'].includes(column)));
 }
 
 function looksImpossible(food: StoredFood): boolean {

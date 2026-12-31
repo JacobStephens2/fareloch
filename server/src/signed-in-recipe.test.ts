@@ -342,4 +342,13 @@ it('names the numbers an old blank ingredient lacks, and not those of water or o
   const ingredients = getRecipeDetail(db, 1, id)!.ingredients;
   expect(ingredients.map(ingredient => ingredient.not_known)).toEqual(['calories,carbs_g,protein_g,fat_g', 'calories', null, null, null]);
   expect(ingredients[0]).not.toHaveProperty('source');
+
+  createRecipe(db, 1, { name: 'Zeros', ingredients: [{ foodId: 103 }, { foodId: 104 }] });
+  createRecipe(db, 1, { name: 'By hand', manualCalories: 200, ingredients: [{ foodId: 101 }] });
+  db.prepare("UPDATE foods SET not_known = 'fiber_g' WHERE id = 104").run();
+  const flags = () => Object.fromEntries(listRecipes(db, 1).map(({ name, ...recipe }) => [name, 'ingredientsNotKnown' in recipe]));
+  expect(flags()).toMatchObject({ 'Old bowl': true, Zeros: false, 'By hand': false });
+  db.prepare("UPDATE foods SET not_known = 'fat_g' WHERE id = 104").run();
+  expect(flags()).toMatchObject({ Zeros: true });
+  expect(copyRecipe(db, 1, id, true)).toMatchObject({ summary: { ingredientsNotKnown: true } });
 });

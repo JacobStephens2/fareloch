@@ -1,5 +1,6 @@
 import type { Recipe } from '../types';
 import { isGuestMode } from '../local-db';
+import { recipeNotKnownText } from '../known-nutrition';
 import { textSpan } from './food-search-text';
 import { createMountedLifetime } from '../mounted-lifetime';
 import { appendQuickLogButton } from './quick-log-button';
@@ -27,6 +28,7 @@ export function renderRecipeRow(row: HTMLElement, recipe: Recipe) {
     ? 'Manual macros'
     : `${recipe.ingredientCount} ingredient${recipe.ingredientCount !== 1 ? 's' : ''}`;
   info.append(textSpan('food-item-name', recipe.name), textSpan('food-serving', `${detail} · ${servings}`));
+  if (recipe.ingredientsNotKnown) info.append(textSpan('food-serving food-not-known', recipeNotKnownText));
   const macros = document.createElement('span');
   macros.className = 'food-item-macros';
   macros.append(

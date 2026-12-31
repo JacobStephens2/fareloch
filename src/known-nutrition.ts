@@ -48,6 +48,8 @@ export function notKnownText(fields: MacroField[], counted = false): string {
   return `${list.charAt(0).toUpperCase()}${list.slice(1)} not known${zero}`;
 }
 
+export const recipeNotKnownText = "Some ingredients' nutrition is not known, counted as 0";
+
 export function externalNumbers(food: Food): Pick<ExternalFood, 'calories' | 'carbsG' | 'proteinG' | 'fatG' | 'fiberG' | 'sugarG'> {
   const unknown = food.not_known?.split(',') ?? [];
   const number = (field: MacroField | 'fiber_g' | 'sugar_g') => (unknown.includes(field) ? null : food[field]);

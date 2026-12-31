@@ -170,7 +170,7 @@ function storedMealMacros(m: Macros): Pick<MealLog, 'calories' | 'carbs_g' | 'pr
 
 // Persisted metadata. perServing and ingredientCount are computed on read, like the
 // server's recipes list; recipes saved before that may still carry stale copies of both.
-type StoredRecipe = Omit<Recipe, 'perServing' | 'ingredientCount'>;
+type StoredRecipe = Omit<Recipe, 'perServing' | 'ingredientCount' | 'ingredientsNotKnown'>;
 
 const RECIPE_STATE_KEY = 'guest_recipe_state';
 
@@ -286,10 +286,13 @@ function recipeIngredientRows(state: GuestRecipeState, recipe: StoredRecipe): In
 
 function withNutrition(state: GuestRecipeState, recipe: StoredRecipe): Recipe {
   const ingredients = recipeIngredientRows(state, recipe);
+  const notKnown = recipe.manual_calories == null &&
+    withOldGaps(state.ingredients[recipe.id] || []).some(ingredient => unknownMacros(ingredient).length > 0);
   return {
     ...recipe,
     ingredientCount: ingredients.length,
     perServing: roundMacros(recipePerServing(recipe, ingredients), 'display'),
+    ...(notKnown ? { ingredientsNotKnown: true } : {}),
   };
 }
 

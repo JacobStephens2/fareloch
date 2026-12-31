@@ -244,7 +244,21 @@ describe('settlePer100 with sugar alcohols nobody stated', () => {
     ['Chewing Gum', facts(160, 70, 0, 0, null)],
     ['Polar Ice', facts(160, 70, 0, 0, 0)],
     ['Sugar-Free Dark Chocolate', facts(380, 55, 5, 30, 0)],
+    // Named ones keep even very low calories.
+    ['Sugar-Free Mints', facts(40, 95, 0, 0, 0)],
+    ['Polar Ice at the limit', facts(105, 70, 0, 0, 0)],
   ])('keeps the calories of %s', (name, stated) => expect(settlePer100(stated, { name })).toEqual(stated));
+
+  it.each([
+    ['Polar Ice', facts(104, 70, 0, 0, 0)],
+    ['Corn Starch', facts(30, 88, 0.3, 0, 0)],
+  ])('does not know the calories of %s when only its numbers suggest sugar alcohols and they are very low', (name, stated) =>
+    expect(settlePer100(stated, { name })).toEqual({ ...stated, calories: null }));
+
+  it('keeps a true 0 kcal and calories that stated fibre explains', () => {
+    expect(settlePer100(facts(0, 100, 0, 0, 0), { name: 'Crystals' }).calories).toBe(0);
+    expect(settlePer100({ ...facts(20, 85, 0, 0, 0), fiberG: 80 }, { name: 'Husks' }).calories).toBe(20);
+  });
 
   it.each([
     ['Corn Flakes', facts(120, 84, 7, 1, 10)],

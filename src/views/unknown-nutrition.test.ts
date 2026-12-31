@@ -230,3 +230,21 @@ it('a recipe says which old ingredients have no known nutrition and that its tot
   rows[0].querySelector<HTMLElement>('.btn-remove-ing')!.click();
   expect(find('#recipe-totals').textContent).not.toContain('not known');
 });
+
+it('says in the recipe list and before logging a recipe that an ingredient counts as 0', async () => {
+  const note = "Some ingredients' nutrition is not known, counted as 0";
+  localStorage.setItem('guest_foods', JSON.stringify([blank(), blank({ id: 2, name: 'Water' })]));
+  await recipes.create({ name: 'Blank bowl', totalServings: 1, ingredients: [{ foodId: 1, servings: 1 }] });
+  await recipes.create({ name: 'Water bowl', totalServings: 1, ingredients: [{ foodId: 2, servings: 1 }] });
+  await recipes.create({ name: 'Manual bowl', totalServings: 1, manualCalories: 90, ingredients: [{ foodId: 1, servings: 1 }] });
+  go('/log?date=2026-04-01&meal=lunch');
+  click('[data-tab="recipes"]');
+  await settle();
+  const row = (name: string) => [...document.querySelectorAll<HTMLElement>('.recipe-item')].find(item => item.textContent!.includes(name))!;
+  expect(['Blank bowl', 'Water bowl', 'Manual bowl'].map(name => row(name).textContent!.includes(note))).toEqual([true, false, false]);
+  row('Blank bowl').click();
+  expect(find('#food-detail-modal .not-known-note').textContent).toBe(note);
+  click('#modal-close');
+  row('Water bowl').click();
+  expect(document.querySelector('#food-detail-modal .not-known-note')).toBeNull();
+});

@@ -1,6 +1,6 @@
 import type Database from 'better-sqlite3';
-import { findVisibleFoodId, foodVisibleToCaller, notKnownColumns } from './food-storage.js';
-import { recipePerServing, roundMacros, type MacroRow, type Macros, type RecipeRow } from './nutrition.js';
+import { findVisibleFoodId, foodVisibleToCaller, hasUnknownMacros, notKnownColumns, type SavedNumbers } from './food-storage.js';
+import { recipePerServing, roundMacros, type Macros, type RecipeRow } from './nutrition.js';
 
 type RecipeId = string | number | bigint;
 
@@ -58,21 +58,31 @@ function findOwnedRecipe(db: Database.Database, userId: number, id: RecipeId) {
   return db.prepare<[RecipeId, number], StoredRecipe>('SELECT * FROM recipes WHERE id = ? AND user_id = ?').get(id, userId);
 }
 
+// What tells a known 0 from a missing number.
+const gapColumns = 'f.name, f.serving_size, f.serving_unit, f.fiber_g, f.sugar_g, f.source, f.not_known, f.fetched_at';
+
 function perServingNutrition(db: Database.Database, userId: number, recipe: StoredRecipe) {
-  const rows = recipe.manual_calories != null ? [] : db.prepare<[number, number], MacroRow & { servings: number }>(`
-    SELECT ri.servings, f.calories, f.carbs_g, f.protein_g, f.fat_g
+  const rows = recipe.manual_calories != null ? [] : db.prepare<[number, number], SavedNumbers & { servings: number }>(`
+    SELECT ri.servings, f.calories, f.carbs_g, f.protein_g, f.fat_g, ${gapColumns}
     ${visibleRecipeIngredients}
   `).all(userId, recipe.id);
   const ingredients = rows.map(({ servings, ...food }) => ({ food, servings }));
   return {
     nutritionIngredientCount: ingredients.length,
+    ingredientsNotKnown: ingredients.some(({ food }) => hasUnknownMacros(food)),
     perServing: recipePerServing(recipe, ingredients),
   };
 }
 
 function recipeSummary(db: Database.Database, userId: number, recipe: StoredRecipe) {
-  const { nutritionIngredientCount, perServing } = perServingNutrition(db, userId, recipe);
-  return { ...recipe, ingredientCount: nutritionIngredientCount, perServing: roundMacros(perServing, 'display') };
+  const { nutritionIngredientCount, ingredientsNotKnown, perServing } = perServingNutrition(db, userId, recipe);
+  return {
+    ...recipe,
+    ingredientCount: nutritionIngredientCount,
+    perServing: roundMacros(perServing, 'display'),
+    // Sent only when true, so its absence means the same from an older server.
+    ...(ingredientsNotKnown ? { ingredientsNotKnown } : {}),
+  };
 }
 
 function recipeWriteSummary(db: Database.Database, userId: number, id: RecipeId, includeSummary: boolean) {

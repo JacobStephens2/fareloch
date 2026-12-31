@@ -628,7 +628,7 @@ function resultRow(food: Food | ExternalFood, kind: Presentation, showSource: bo
     textSpan('food-item-name', kind === 'ingredient' && food.brand ? `${food.name} (${food.brand})` : food.name),
     ...(kind === 'meal' && food.brand ? [textSpan('food-brand', food.brand)] : []),
     serving,
-    ...(unknown ? [textSpan('food-serving', unknown)] : []),
+    ...(unknown ? [textSpan('food-serving food-not-known', unknown)] : []),
     ...('checked' in food && food.checked === 'label' ? [textSpan('food-checked', 'Checked against the label')] : []),
   );
   item.append(info, macroChips(detail, kind === 'meal'));

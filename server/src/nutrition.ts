@@ -207,10 +207,14 @@ export function isZeroFood(name: string): boolean {
 }
 
 // Labels need not state sugar alcohols, which hold about half the energy of other carbs or none. They explain
-// calories below the macros in sweets named for them, and in ones that are all carbs with no sugar, such as gum.
-function mayHoldSugarAlcohols(name: string, { carbsG, proteinG, fatG, sugarG }: NutritionFacts): boolean {
-  return /\b(gums?|sugar ?free|sugarless|no sugar added|zero sugar|keto)\b/.test(plainWords(name).replace(/-/g, ' ')) ||
-    (sugarG !== null && sugarG <= 1 && (carbsG ?? 0) >= 50 && (proteinG ?? 0) <= 2 && (fatG ?? 0) <= 2);
+// calories below the macros in sweets named for them.
+function isNamedForSugarAlcohols(name: string): boolean {
+  return /\b(gums?|sugar ?free|sugarless|no sugar added|zero sugar|keto)\b/.test(plainWords(name).replace(/-/g, ' '));
+}
+
+// Gum and mints often have no such name, but are nearly all carbs and list no sugar.
+function looksLikeSugarAlcohols({ carbsG, proteinG, fatG, sugarG }: NutritionFacts): boolean {
+  return sugarG !== null && sugarG <= 1 && (carbsG ?? 0) >= 50 && (proteinG ?? 0) <= 2 && (fatG ?? 0) <= 2;
 }
 
 // Settles one source's numbers per 100 g or 100 ml. Missing energy, or a 0 that cannot be true, is worked out
@@ -247,7 +251,11 @@ export function settlePer100(facts: NutritionFacts, { name = '', liquid = false,
   const gap = Math.max(least - calories, calories - most, 0);
   if (gap <= 25 || gap <= 0.2 * Math.max(calories, most)) return settled;
   const certain = macroEnergy(settled.sugarG ?? 0, proteinG, fatG);
-  if (calories < least && calories >= 0.8 * certain && mayHoldSugarAlcohols(name, settled)) return settled;
+  if (calories < least && calories >= 0.8 * certain) {
+    if (isNamedForSugarAlcohols(name)) return settled;
+    // Checked against labels, calories this low were right 3 times and wrong 119 when only the numbers suggested sugar alcohols.
+    if (looksLikeSugarAlcohols(settled)) return calories < 1.5 * carbsG ? { ...settled, calories: null } : settled;
+  }
   // Drinks often list no alcohol, so energy above the macros can be real unless it looks like kilojoules.
   const ratio = calories / most;
   const looksLikeKilojoules = most > 25 && ratio > 3.7 && ratio < 4.7;

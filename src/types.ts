@@ -114,6 +114,8 @@ export interface Recipe {
   manual_protein_g: number | null;
   manual_fat_g: number | null;
   ingredientCount: number;
+  // True when an ingredient's missing number counts as 0 in perServing. Older servers and saved lists leave it out.
+  ingredientsNotKnown?: boolean;
   perServing: {
     calories: number;
     carbsG: number;

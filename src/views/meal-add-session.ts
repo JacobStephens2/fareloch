@@ -2,6 +2,7 @@ import type { meals } from '../api';
 import { createMountedLifetime } from '../mounted-lifetime';
 import type { Food, MealType, Recipe } from '../types';
 import { roundMacros, scaleMacros } from '../../server/src/nutrition';
+import { recipeNotKnownText } from '../known-nutrition';
 import { mountFoodQuantitySelection } from './food-quantity-selection';
 
 export type MealSelection = { kind: 'food'; food: Food } | { kind: 'recipe'; recipe: Recipe };
@@ -43,6 +44,7 @@ export function mountMealAddSession(
       <span>${selection.recipe.perServing.proteinG}g P</span>
       <span>${selection.recipe.perServing.fatG}g F</span>
     </div>
+    ${selection.recipe.ingredientsNotKnown ? `<p class="text-muted not-known-note" role="note">${recipeNotKnownText}</p>` : ''}
   `;
   const add = document.createElement('button');
   add.id = 'add-food-btn';
