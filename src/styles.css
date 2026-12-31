@@ -963,6 +963,19 @@ input, button, select, textarea {
   vertical-align: middle;
 }
 
+.food-checked {
+  display: block;
+  font-size: 0.6875rem;
+  font-weight: 600;
+  color: var(--primary);
+}
+
+.search-online { margin: 12px 0; }
+
+.not-known-note { margin: 8px 0 12px; }
+
+.label-notice { margin-bottom: 12px; }
+
 .source-fatsecret {
   background: #2b6e2b;
   color: #c8f0c8;
@@ -1478,6 +1491,14 @@ input.searching,
 }
 
 /* ===== SETTINGS ===== */
+.phone-foods p,
+.phone-foods progress { margin-bottom: 12px; }
+.phone-foods progress { display: block; width: 100%; accent-color: var(--primary); }
+.phone-foods .btn + .btn { margin-top: 8px; }
+
+.food-data-notice a,
+.api-legend a { color: inherit; text-decoration: underline; }
+
 .settings-section {
   background: var(--surface-card);
   border-radius: var(--radius-xl);

@@ -1,5 +1,5 @@
 import type Database from 'better-sqlite3';
-import { findVisibleFoodId, foodVisibleToCaller } from './food-storage.js';
+import { findVisibleFoodId, foodVisibleToCaller, notKnownColumns } from './food-storage.js';
 import { recipePerServing, roundMacros, type MacroRow, type Macros, type RecipeRow } from './nutrition.js';
 
 type RecipeId = string | number | bigint;
@@ -45,6 +45,7 @@ interface EditorIngredient extends IngredientValues {
   protein_g: number;
   fat_g: number;
   measures: string | null;
+  not_known: string | null;
 }
 
 const visibleRecipeIngredients = `
@@ -89,13 +90,18 @@ export function getRecipeDetail(db: Database.Database, userId: number, id: Recip
   const recipe = findOwnedRecipe(db, userId, id);
   if (!recipe) return null;
 
-  const ingredients = db.prepare<[number, number], EditorIngredient>(`
+  const rows = db.prepare<[number, number], EditorIngredient & { fiber_g: number; sugar_g: number; source: string; fetched_at: string | null }>(`
     SELECT ri.id, ri.servings, ri.food_id, ri.qty, ri.unit_label,
            f.name, f.brand, f.serving_size, f.serving_unit,
-           f.calories, f.carbs_g, f.protein_g, f.fat_g, f.measures
+           f.calories, f.carbs_g, f.protein_g, f.fat_g, f.measures, f.not_known,
+           f.fiber_g, f.sugar_g, f.source, f.fetched_at
     ${visibleRecipeIngredients}
     ORDER BY ri.id
   `).all(userId, recipe.id);
+  const ingredients = rows.map((row): EditorIngredient => {
+    const { fiber_g: _fiber, sugar_g: _sugar, source: _source, fetched_at: _fetched, ...ingredient } = row;
+    return { ...ingredient, not_known: notKnownColumns(row) };
+  });
   return { recipe, ingredients };
 }
 

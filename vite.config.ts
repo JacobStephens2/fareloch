@@ -37,7 +37,10 @@ export default defineConfig(({ mode }) => ({
         skipWaiting: true,
         clientsClaim: true,
         globPatterns: ['**/*.{js,css,html,png,svg,woff2}'],
+        // The Food pack keeps its own files. It is far too big to precache, and a missing file must stay a 404.
+        globIgnores: ['foods-pack/**'],
         navigateFallback: '/index.html',
+        navigateFallbackDenylist: [/^\/foods-pack\//],
         runtimeCaching: [
           {
             urlPattern: ({ url }) => url.pathname.startsWith('/api/') &&

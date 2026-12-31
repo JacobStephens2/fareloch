@@ -38,6 +38,24 @@ export interface Food {
   source: string;
   source_id: string | null;
   measures: string | null;
+  // Comma-separated nutrition columns whose 0 stands for a number nobody knows.
+  not_known?: string | null;
+  // When a food service gave these numbers. Missing on foods saved before Fareloch recorded it.
+  fetched_at?: string | null;
+}
+
+// A new Food's numbers. null: the label does not give it.
+export type NewFood = Partial<Omit<Food, 'calories' | 'carbs_g' | 'protein_g' | 'fat_g'>> & {
+  [Field in 'calories' | 'carbs_g' | 'protein_g' | 'fat_g']?: number | null;
+};
+
+// A product we can name but whose numbers the user has to read off the label.
+export interface UnknownProduct {
+  name: string;
+  brand: string | null;
+  barcode: string | null;
+  servingSize?: number;
+  servingUnit?: string;
 }
 
 export interface ExternalFood {
@@ -46,15 +64,17 @@ export interface ExternalFood {
   barcode: string | null;
   servingSize: number;
   servingUnit: string;
-  calories: number;
-  carbsG: number;
-  proteinG: number;
-  fatG: number;
-  fiberG: number;
-  sugarG: number;
+  // null: nobody knows this number.
+  calories: number | null;
+  carbsG: number | null;
+  proteinG: number | null;
+  fatG: number | null;
+  fiberG: number | null;
+  sugarG: number | null;
   source: string;
   sourceId: string | null;
   measures?: FoodMeasure[];
+  checked?: 'label' | 'sources' | null;
 }
 
 export interface MealLog {
@@ -117,6 +137,7 @@ export interface RecipeIngredient {
   protein_g: number;
   fat_g: number;
   measures: string | null;
+  not_known?: string | null;
 }
 
 export type { WeightLog, WeightLogInput } from '../server/src/weight-measurement';

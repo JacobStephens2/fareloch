@@ -44,20 +44,37 @@ router.get('/barcode/:code', optionalAuth, async (req: Request, res: Response) =
 
     // Check this caller's cache first. An unsigned caller only sees an unowned row.
     const cached = foodStorage.findBarcodeFood(db, owner, code);
-    if (cached) {
+    const cachedState = cached && foodStorage.barcodeFoodState(db, cached);
+    if (cachedState === 'usable') {
       res.json({ food: cached });
       return;
     }
 
-    const food = await externalFoodLookup.barcode(code);
-
-    if (!food) {
-      res.status(404).json({ error: 'Product not found' });
+    const found = await externalFoodLookup.barcode(code);
+    if (found && found.calories !== null) {
+      res.json({ food: foodStorage.cacheBarcodeFood(db, owner, found) });
+      return;
+    }
+    if (cachedState === 'doubtful') {
+      res.json({ food: cached });
       return;
     }
 
-    const result = foodStorage.cacheBarcodeFood(db, owner, food);
-    res.json({ food: result.inserted ? { id: Number(result.id), ...food } : result.food });
+    // Numbers nobody knows are not saved, so the next scan asks again.
+    if (found) {
+      res.status(404).json({
+        error: 'We found the product but not its nutrition',
+        product: {
+          name: found.name === 'Unknown Product' ? cached?.name ?? '' : found.name,
+          brand: found.brand ?? cached?.brand ?? null,
+          barcode: code,
+          servingSize: found.serving_size,
+          servingUnit: found.serving_unit,
+        },
+      });
+      return;
+    }
+    res.status(404).json({ error: 'Product not found' });
   } catch (e) {
     console.error('Barcode lookup error:', e);
     res.status(500).json({ error: 'Barcode lookup failed' });
@@ -77,7 +94,11 @@ router.get('/recent', requireAuth, (req: Request, res: Response) => {
 router.get('/entered', requireAuth, (req, res) => {
   const { userId } = req.user!;
   res.set('Cache-Control', 'private, no-store');
-  res.json({ userId, foods: foodStorage.listEnteredFoods(getDb(), userId) });
+  res.json({
+    userId,
+    foods: foodStorage.listEnteredFoods(getDb(), userId),
+    saved: foodStorage.listUnenteredFoods(getDb(), userId),
+  });
 });
 
 // Create custom food

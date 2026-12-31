@@ -1,9 +1,12 @@
 import { foods, meals, recipes } from '../api';
 import { watchEnteredFoodCache } from '../entered-food-cache';
 import { mountFoodSearch, mountSavedFoodList } from '../food-search-session';
-import { isGuestMode } from '../local-db';
+import { isGuestMode, localFoods } from '../local-db';
 import { state } from '../state';
-import type { Food, MealType, Recipe } from '../types';
+import { NutritionNotKnownError, FoodNotSavedError } from '../barcode-errors';
+import { hasKnownCalories, holdsNothing } from '../known-nutrition';
+import { phoneFoods } from '../phone-foods';
+import type { Food, MealType, Recipe, UnknownProduct } from '../types';
 import { mountLogFoodFormSession } from './log-food-form-session';
 import type { MealSelection } from './meal-add-session';
 import { mountRecipeList } from './recipe-list-session';
@@ -23,15 +26,24 @@ export function mountLogFoodTabs(root: HTMLElement, {
 }) {
   const content = root.querySelector<HTMLElement>('#tab-content')!;
   const searchTab = root.querySelector<HTMLElement>('[data-tab="search"]')!;
-  const selectFood = (food: Food) => onSelect({ kind: 'food', food });
+  const openFood = (food: Food) => onSelect({ kind: 'food', food });
+  // A saved Food without calories is looked up again before it can be logged.
+  const selectFood = (food: Food) => {
+    if (hasKnownCalories(food)) openFood(food);
+    else if (food.barcode) void lookupBarcode(food.barcode, food);
+    else enterFromLabel(food);
+  };
   const selectRecipe = (recipe: Recipe) => onSelect({ kind: 'recipe', recipe });
   const search = mountFoodSearch(root, {
     kind: 'meal',
     isParentLive: isLive,
     foods,
+    pack: phoneFoods,
     findEnteredFoods: foods.entered,
+    findSavedFoods: foods.saved,
     savedRecipes: { find: recipes.savedMatches, onSelect: selectRecipe },
     onSelect: selectFood,
+    onUnknownNutrition: enterFromLabel,
     onQueryInput: showSearch,
   });
   watchEnteredFoodCache(search.refreshEnteredFoods, signal);
@@ -74,9 +86,14 @@ export function mountLogFoodTabs(root: HTMLElement, {
       });
       return;
     }
+    // The server's Recent Foods are all logged ones. A guest's also hold foods that were only saved.
+    const wasLogged = (food: Food) => isGuestMode()
+      ? localFoods.entered().some(entered => entered.id === food.id) : kind === 'recent';
     const actions = {
       onSelect: selectFood,
       onQuickLog: (food: Food) => quickLog({ kind: 'food', food }),
+      // A food the user has logged at 0 before may be logged so again. Its row says what is not known.
+      canQuickLog: (food: Food) => hasKnownCalories(food) || (holdsNothing(food) && wasLogged(food)),
       isParentLive: isLive,
     };
     view.dispose = mountSavedFoodList(host, kind === 'recent'
@@ -93,9 +110,25 @@ export function mountLogFoodTabs(root: HTMLElement, {
       kind: 'custom', mealType, isParentLive: isLive,
       onCreated: food => {
         restoreList();
-        selectFood(food);
+        openFood(food);
       },
       onCancel: restoreList,
+    });
+  }
+
+  function enterFromLabel(product: UnknownProduct) {
+    if (!isLive()) return;
+    const view = replaceView();
+    function returnToSearch() {
+      if (isLive() && current === view) showSearch();
+    }
+    view.dispose = mountLogFoodFormSession(content, {
+      kind: 'custom', mealType, product, isParentLive: isLive,
+      onCreated: food => {
+        returnToSearch();
+        openFood(food);
+      },
+      onCancel: returnToSearch,
     });
   }
 
@@ -130,21 +163,26 @@ export function mountLogFoodTabs(root: HTMLElement, {
     content.replaceChildren(feedback);
   }
 
-  async function lookupBarcode(code: string) {
+  async function lookupBarcode(code: string, saved?: Food) {
     if (!isLive()) return;
     showBarcodeFeedback('div', 'loading-spinner', 'Looking up barcode...');
 
     let food: Food;
     try {
       ({ food } = await foods.barcode(code));
-    } catch {
+    } catch (error) {
       if (!isLive()) return;
-      showBarcodeFeedback('p', 'form-error', `No product found for barcode ${code}`);
+      const product = error instanceof NutritionNotKnownError ? error.product : saved;
+      if (product) enterFromLabel({ ...product, name: product.name || saved?.name || '' });
+      else {
+        showBarcodeFeedback('p', 'form-error', error instanceof FoodNotSavedError
+          ? error.message : `No product found for barcode ${code}`);
+      }
       return;
     }
     if (!isLive()) return;
     showBarcodeFeedback('p', 'text-muted', `Found: ${food.name}`);
-    selectFood(food);
+    openFood(food);
   }
 
   search.setActive(true);

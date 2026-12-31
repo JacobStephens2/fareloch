@@ -1,5 +1,7 @@
-import type { User, Food, ExternalFood, MealLog, Recipe, RecipeIngredient, WeightLog, WeightLogInput } from './types';
-import { type IngredientRow, type Macros, macrosOf, scaleMacros, recipePerServing, roundMacros } from '../server/src/nutrition';
+import type { User, Food, NewFood, ExternalFood, MealLog, Recipe, RecipeIngredient, WeightLog, WeightLogInput } from './types';
+import { type IngredientRow, type Macros, macrosOf, scaleMacros, recipePerServing, roundFacts, roundMacros, scaleFacts, servingGrams } from '../server/src/nutrition';
+import { hasKnownCalories, unknownMacros } from './known-nutrition';
+import { sameBarcode, sameProduct } from './pack-foods';
 import { isWaistInches } from '../server/src/waist';
 import {
   applyWeightChanges, invalidMeasurement, loggedMeasurements, missingMeasurementError,
@@ -299,6 +301,15 @@ function recipeForMeal(id: number, servings: number): { name: string; macros: Ma
   return { name: recipe.name, macros: scaleMacros(recipePerServing(recipe, recipeIngredientRows(state, recipe)), servings) };
 }
 
+// Unreadable recipes might count the food, and must not stop it from being saved.
+function mayBeInRecipe(foodId: number): boolean {
+  try {
+    return Object.values(loadRecipeState().ingredients).some(list => list.some(item => item.food_id === foodId));
+  } catch {
+    return true;
+  }
+}
+
 // One ingredient as the recipe editor sends it.
 type IngredientInput = { foodId: number; servings: number; qty?: number; unitLabel?: string };
 
@@ -321,7 +332,21 @@ function buildRecipeIngredients(state: GuestRecipeState, ingredients: Ingredient
       protein_g: food?.protein_g || 0,
       fat_g: food?.fat_g || 0,
       measures: food?.measures || null,
+      ...(food?.not_known ? { not_known: food.not_known } : {}),
     };
+  });
+}
+
+// Copies taken before Fareloch recorded missing numbers hold plain zeros. Their saved Food tells which are gaps.
+function withOldGaps(ingredients: RecipeIngredient[]): RecipeIngredient[] {
+  const foods = getStore<Food[]>('guest_foods', []);
+  return ingredients.map(ingredient => {
+    const food = foods.find(saved => saved.id === ingredient.food_id);
+    if (!food || ingredient.not_known) return ingredient;
+    // A Food corrected since the copy was taken says nothing for the copy's numbers.
+    const same = (['calories', 'carbs_g', 'protein_g', 'fat_g'] as const).every(field => food[field] === ingredient[field]);
+    const unknown = unknownMacros({ ...ingredient, source: food.source, sugar_g: food.sugar_g, fetched_at: same ? food.fetched_at : null });
+    return unknown.length ? { ...ingredient, not_known: unknown.join(',') } : ingredient;
   });
 }
 
@@ -381,6 +406,8 @@ export const localFoods = {
     return getStore<Food[]>('guest_foods', []).filter(food => logged.has(food.id));
   },
 
+  all: (): Food[] => getStore<Food[]>('guest_foods', []),
+
   search: async (q: string): Promise<{ foods: Food[]; external: ExternalFood[] }> => {
     return { foods: matchLocalFoods(getStore<Food[]>('guest_foods', []), q), external: [] };
   },
@@ -398,7 +425,8 @@ export const localFoods = {
     return { foods: getStore<Food[]>('guest_foods', []) };
   },
 
-  create: async (data: Partial<Food>): Promise<{ food: Food }> => {
+  create: async (data: NewFood): Promise<{ food: Food }> => {
+    const unknown = (['calories', 'carbs_g', 'protein_g', 'fat_g'] as const).filter(field => data[field] === null);
     const foods = getStore<Food[]>('guest_foods', []);
     const food: Food = {
       id: nextId(),
@@ -417,6 +445,7 @@ export const localFoods = {
       source: 'manual',
       source_id: null,
       measures: data.measures || null,
+      ...(unknown.length ? { not_known: unknown.join(',') } : {}),
     };
     foods.push(food);
     setStore('guest_foods', foods);
@@ -429,25 +458,44 @@ export const localFoods = {
 
   saveExternalToLocal: async (data: ExternalFood): Promise<{ food: Food }> => {
     const foods = getStore<Food[]>('guest_foods', []);
+    const existing = data.sourceId
+      ? foods.find(food => sameProduct({ ...data, barcode: null }, { source: food.source, sourceId: food.source_id, barcode: null }) ||
+        (data.source === 'openfoodfacts' && food.source === data.source && sameBarcode(food.source_id, data.sourceId)))
+      : undefined;
+    // Foods saved before fetched_at could be blank or in the wrong unit. The numbers just picked replace theirs, once.
+    if (existing && ((existing.fetched_at && hasKnownCalories(existing)) || data.calories === null)) return { food: existing };
+    // Saving a recipe again reads its foods by id and counts in their serving, so a food in a recipe keeps its own.
+    const kept = existing && mayBeInRecipe(existing.id) ? servingGrams(existing.serving_size, existing.serving_unit) : null;
+    const offered = servingGrams(data.servingSize, data.servingUnit);
+    const serving = kept && offered ? existing : undefined;
+    const facts = kept && offered ? roundFacts(scaleFacts(data, kept / offered), 'stored') : data;
+    const unknown = Object.entries({
+      calories: facts.calories, carbs_g: facts.carbsG, protein_g: facts.proteinG,
+      fat_g: facts.fatG, fiber_g: facts.fiberG, sugar_g: facts.sugarG,
+    }).filter(([, value]) => value === null).map(([field]) => field);
     const food: Food = {
-      id: nextId(),
+      id: existing?.id ?? nextId(),
       user_id: 0,
       name: data.name,
       brand: data.brand || null,
       barcode: data.barcode || null,
-      serving_size: data.servingSize || 1,
-      serving_unit: data.servingUnit || 'serving',
-      calories: data.calories || 0,
-      carbs_g: data.carbsG || 0,
-      protein_g: data.proteinG || 0,
-      fat_g: data.fatG || 0,
-      fiber_g: data.fiberG || 0,
-      sugar_g: data.sugarG || 0,
+      serving_size: serving?.serving_size ?? (data.servingSize || 1),
+      serving_unit: serving?.serving_unit ?? (data.servingUnit || 'serving'),
+      calories: facts.calories || 0,
+      carbs_g: facts.carbsG || 0,
+      protein_g: facts.proteinG || 0,
+      fat_g: facts.fatG || 0,
+      fiber_g: facts.fiberG || 0,
+      sugar_g: facts.sugarG || 0,
       source: data.source || 'manual',
       source_id: data.sourceId || null,
       measures: data.measures ? JSON.stringify(data.measures) : null,
+      not_known: unknown.join(',') || null,
+      fetched_at: new Date().toISOString(),
     };
-    foods.push(food);
+    // Guest meals and recipes keep their own copies, so only the saved food changes.
+    if (existing) foods.splice(foods.indexOf(existing), 1, food);
+    else foods.push(food);
     setStore('guest_foods', foods);
     return { food };
   },
@@ -645,7 +693,7 @@ export const localRecipes = {
     const state = loadRecipeState();
     const recipe = state.recipes.find((r) => r.id === id);
     if (!recipe) throw new Error('Recipe not found');
-    return { recipe: withNutrition(state, recipe), ingredients: state.ingredients[id] || [] };
+    return { recipe: withNutrition(state, recipe), ingredients: withOldGaps(state.ingredients[id] || []) };
   },
 
   create: async (data: {

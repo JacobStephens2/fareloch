@@ -24,7 +24,7 @@ function transport(reply: (url: URL, init?: RequestInit) => Response | Promise<R
   });
 }
 
-it('maps Open Food Facts search nutrition with truthy fallbacks and search rounding', async () => {
+it('maps Open Food Facts search nutrition from one basis, scaled to the serving', async () => {
   vi.stubEnv('FATSECRET_CLIENT_ID', '');
   vi.stubEnv('FATSECRET_CLIENT_SECRET', '');
   const request = transport(url => {
@@ -35,9 +35,9 @@ it('maps Open Food Facts search nutrition with truthy fallbacks and search round
       serving_quantity: '40.5', serving_quantity_unit: 'ml',
       nutriments: {
         'energy-kcal_serving': 0, 'energy-kcal_100g': 123.56,
-        carbohydrates_serving: 12.34, carbohydrates_100g: 99,
+        carbohydrates_serving: 99, carbohydrates_100g: 20.4,
         proteins_serving: 0, proteins_100g: 4.56,
-        fat_serving: 1.26, fiber_serving: 2.34, sugars_100g: 3.45,
+        fat_serving: 1.26, sugars_100g: 3.45,
       },
     }, { product_name: '' }] });
   });
@@ -45,26 +45,26 @@ it('maps Open Food Facts search nutrition with truthy fallbacks and search round
   const lookup = createExternalFoodLookup(request);
   expect(await lookup.search('Oats & milk')).toEqual([{
     name: 'Oats & milk', brand: 'Farm', barcode: '0012',
-    servingSize: 40.5, servingUnit: 'ml', calories: 124,
-    carbsG: 12.3, proteinG: 4.6, fatG: 1.3, fiberG: 2.3, sugarG: 3.5,
+    servingSize: 40.5, servingUnit: 'ml', calories: 50,
+    carbsG: 8.3, proteinG: 1.8, fatG: 1.3, fiberG: null, sugarG: 1.4,
     source: 'openfoodfacts', sourceId: '0012',
   }]);
   expect(request).toHaveBeenCalledTimes(2);
 });
 
-it('keeps Open Food Facts search defaults and omits measures and saved identity', async () => {
+it('keeps unknown Open Food Facts numbers unknown and omits measures and saved identity', async () => {
   const lookup = createExternalFoodLookup(transport(url => url.hostname === 'api.nal.usda.gov'
     ? json({}) : json({ products: [{ product_name: 'Beans', serving_quantity: '0' }] })));
   expect(await lookup.search('Beans')).toEqual([{
     name: 'Beans', brand: null, barcode: null, servingSize: 100, servingUnit: 'g',
-    calories: 0, carbsG: 0, proteinG: 0, fatG: 0, fiberG: 0, sugarG: 0,
+    calories: null, carbsG: null, proteinG: null, fatG: null, fiberG: null, sugarG: null,
     source: 'openfoodfacts', sourceId: null,
   }]);
 });
 
 it('maps USDA branded and scaled survey nutrition with household measures', async () => {
   const nutrients = [
-    { nutrientName: 'Energy', value: 123.46 },
+    { nutrientName: 'Energy', unitName: 'KCAL', value: 123.46 },
     { nutrientName: 'Carbohydrate, by difference', value: 12.34 },
     { nutrientName: 'Protein', value: 4.56 },
     { nutrientName: 'Total lipid (fat)', value: 2.34 },
@@ -99,7 +99,7 @@ it('maps USDA branded and scaled survey nutrition with household measures', asyn
   expect(await createExternalFoodLookup(request).search('Oats & milk')).toEqual([
     {
       name: 'Branded oats', brand: 'Farm', barcode: '0123', servingSize: 40, servingUnit: 'ml',
-      calories: 124, carbsG: 12.3, proteinG: 4.6, fatG: 2.3, fiberG: 1.3, sugarG: 3.5,
+      calories: 49, carbsG: 4.9, proteinG: 1.8, fatG: 0.9, fiberG: 0.5, sugarG: 1.4,
       source: 'usda', sourceId: '101', measures: [
         { label: '1/2 cup', gramWeight: 40 }, { label: '1 tbsp', gramWeight: 10.25 },
       ],
@@ -112,7 +112,7 @@ it('maps USDA branded and scaled survey nutrition with household measures', asyn
   ]);
 });
 
-it('reads USDA keys per search and keeps missing USDA field defaults', async () => {
+it('reads USDA keys per search and keeps missing USDA numbers unknown', async () => {
   const keys: (string | null)[] = [];
   const lookup = createExternalFoodLookup(transport(url => {
     if (url.hostname !== 'api.nal.usda.gov') return json({});
@@ -121,7 +121,7 @@ it('reads USDA keys per search and keeps missing USDA field defaults', async () 
   }));
   const expected = [{
     name: 'Unknown', brand: null, barcode: null, servingSize: 100, servingUnit: 'g',
-    calories: 0, carbsG: 0, proteinG: 0, fatG: 0, fiberG: 0, sugarG: 0,
+    calories: null, carbsG: null, proteinG: null, fatG: null, fiberG: null, sugarG: null,
     source: 'usda', sourceId: '7', measures: undefined,
   }];
   expect(await lookup.search('food')).toEqual(expected);
@@ -195,7 +195,7 @@ it.each(['singleton', 'array'])('maps FatSecret %s servings and gram, ounce and 
   }]);
 });
 
-it('keeps FatSecret missing field defaults and omits empty measures', async () => {
+it('keeps missing FatSecret numbers unknown and omits empty measures', async () => {
   enableFatSecret();
   const lookup = createExternalFoodLookup(transport(url => {
     if (['off-search', 'usda'].includes(endpoint(url))) return json({});
@@ -206,7 +206,7 @@ it('keeps FatSecret missing field defaults and omits empty measures', async () =
   }));
   expect(await lookup.search('food')).toEqual([{
     name: 'Unknown', brand: null, barcode: null, servingSize: 100, servingUnit: 'g',
-    calories: 0, carbsG: 0, proteinG: 0, fatG: 0, fiberG: 0, sugarG: 0,
+    calories: null, carbsG: null, proteinG: null, fatG: null, fiberG: null, sugarG: null,
     source: 'fatsecret', sourceId: '42', measures: undefined,
   }]);
 });
@@ -303,7 +303,7 @@ it('starts every provider concurrently and keeps source order despite completion
   expect((await pending).map(food => food.sourceId)).toEqual(['42', 'u1', 'u2', 'o1', 'o2']);
 });
 
-it('returns Open Food Facts barcode precision without search-only fields', async () => {
+it('returns a whole Open Food Facts barcode answer without asking FatSecret', async () => {
   enableFatSecret();
   const request = transport(url => {
     expect(url.pathname).toBe('/api/v2/product/000123.json');
@@ -311,28 +311,108 @@ it('returns Open Food Facts barcode precision without search-only fields', async
       product_name: 'Oats', brands: 'Farm', serving_quantity: '40.5', serving_quantity_unit: 'ml',
       nutriments: {
         'energy-kcal_serving': 0, 'energy-kcal_100g': 123.56,
-        carbohydrates_serving: 12.34, proteins_100g: 4.56,
-        fat_serving: 2.34, fiber_serving: 1.26, sugars_serving: 3.45,
+        carbohydrates_100g: 20.4, proteins_100g: 4.56,
+        fat_serving: 1.26, fiber_serving: 1.26, sugars_serving: 3.45,
       },
     } });
   });
   expect(await createExternalFoodLookup(request).barcode('000123')).toEqual({
     name: 'Oats', brand: 'Farm', barcode: '000123', serving_size: 40.5, serving_unit: 'ml',
-    calories: 123.56, carbs_g: 12.34, protein_g: 4.56, fat_g: 2.34, fiber_g: 1.26, sugar_g: 3.45,
+    calories: 50, carbs_g: 8.3, protein_g: 1.8, fat_g: 1.3, fiber_g: 1.3, sugar_g: 3.5,
     source: 'openfoodfacts', source_id: '000123',
   });
   expect(request).toHaveBeenCalledTimes(1);
 });
 
-it('treats a status-one Open Food Facts product without nutrition as found', async () => {
+function offProduct(nutriments: Record<string, unknown>, overrides: Record<string, unknown> = {}) {
+  return json({ status: 1, product: {
+    product_name: 'Label oats', brands: 'Farm', serving_quantity: 50, serving_quantity_unit: 'g', nutriments, ...overrides,
+  } });
+}
+
+const blank = { calories: null, carbs_g: null, protein_g: null, fat_g: null, fiber_g: null, sugar_g: null };
+
+it.each([
+  { name: 'no nutrition', nutriments: {} },
+  { name: 'all zeros', nutriments: { 'energy-kcal_100g': 0, carbohydrates_100g: 0, proteins_100g: 0, fat_100g: 0 } },
+  { name: 'a lone 0 kcal', nutriments: { 'energy-kcal_100g': 0 } },
+  { name: 'a missing macro', nutriments: { 'energy-kcal_100g': 370, carbohydrates_100g: 60, proteins_100g: 13 } },
+  { name: 'more energy than fat holds', nutriments: { 'energy-kcal_100g': 1540, carbohydrates_100g: 60, proteins_100g: 13, fat_100g: 7 } },
+  { name: 'kilojoules listed as kcal', nutriments: { 'energy-kcal_100g': 500, carbohydrates_100g: 20, proteins_100g: 4, fat_100g: 2 } },
+  { name: 'more than 100 g in 100 g', nutriments: { 'energy-kcal_100g': 500, carbohydrates_100g: 80, proteins_100g: 30, fat_100g: 7 } },
+])('asks FatSecret when Open Food Facts has $name', async ({ nutriments }) => {
   enableFatSecret();
-  const request = transport(() => json({ status: 1, product: { serving_quantity: '0' } }));
-  expect(await createExternalFoodLookup(request).barcode('123')).toEqual({
-    name: 'Unknown Product', brand: null, barcode: '123', serving_size: 100, serving_unit: 'g',
-    calories: 0, carbs_g: 0, protein_g: 0, fat_g: 0, fiber_g: 0, sugar_g: 0,
+  const lookup = createExternalFoodLookup(transport(url => endpoint(url) === 'off-barcode'
+    ? offProduct(nutriments) : successfulReply(url)));
+  expect(await lookup.barcode('123')).toMatchObject({ source: 'fatsecret', calories: 124, carbs_g: 12.3 });
+});
+
+it('returns the product with unknown numbers when no source knows them', async () => {
+  const lookup = createExternalFoodLookup(transport(url => endpoint(url) === 'off-barcode' ? offProduct({}) : json({})));
+  expect(await lookup.barcode('123')).toEqual({
+    name: 'Label oats', brand: 'Farm', barcode: '123', serving_size: 50, serving_unit: 'g', ...blank,
     source: 'openfoodfacts', source_id: '123',
   });
-  expect(request).toHaveBeenCalledTimes(1);
+});
+
+it('keeps a real calorie-free product when FatSecret does not know it', async () => {
+  const lookup = createExternalFoodLookup(transport(url => endpoint(url) === 'off-barcode'
+    ? offProduct({ 'energy-kcal_100g': 0, carbohydrates_100g: 0, proteins_100g: 0, fat_100g: 0 }) : json({})));
+  expect(await lookup.barcode('123')).toMatchObject({ calories: 0, carbs_g: 0, protein_g: 0, fat_g: 0, fiber_g: null });
+});
+
+it('keeps an Open Food Facts answer with one gap when FatSecret has nothing, leaving the gap unknown', async () => {
+  const lookup = createExternalFoodLookup(transport(url => endpoint(url) === 'off-barcode'
+    ? offProduct({ 'energy-kcal_100g': 370, carbohydrates_100g: 60, proteins_100g: 13 }) : json({})));
+  expect(await lookup.barcode('123')).toMatchObject({ calories: 185, carbs_g: 30, protein_g: 6.5, fat_g: null });
+});
+
+it.each([
+  { name: 'kilojoules when there is no kcal', nutriments: { energy_100g: 1548.08, carbohydrates_100g: 60, proteins_100g: 13, fat_100g: 7 }, calories: 185 },
+  { name: 'the macros when kcal is 0', nutriments: { 'energy-kcal_100g': 0, carbohydrates_100g: 60, proteins_100g: 13, fat_100g: 7 }, calories: 177.5 },
+])('works out Open Food Facts energy from $name', async ({ nutriments, calories }) => {
+  const lookup = createExternalFoodLookup(transport(() => offProduct(nutriments)));
+  expect(await lookup.barcode('123')).toMatchObject({ source: 'openfoodfacts', calories, carbs_g: 30 });
+});
+
+it('accepts beer without its alcohol listed, and spirits', async () => {
+  const lookup = createExternalFoodLookup(transport(url => offProduct(url.pathname.includes('/beer')
+    ? { 'energy-kcal_100g': 43, carbohydrates_100g: 3.6, proteins_100g: 0.5, fat_100g: 0 }
+    : { 'energy-kcal_100g': 231, carbohydrates_100g: 0, proteins_100g: 0, fat_100g: 0 },
+  { serving_quantity: 355, serving_quantity_unit: 'ml' })));
+  expect(await lookup.barcode('beer')).toMatchObject({ serving_unit: 'ml', calories: 152.7 });
+  expect(await lookup.barcode('vodka')).toMatchObject({ calories: 820.1 });
+});
+
+// The failures seen live for "rolled oats" (issue #139).
+it('reads USDA energy by unit, fills missing energy and scales branded foods to their serving', async () => {
+  const macros = (carbs: number, protein: number, fat: number) => [
+    { nutrientName: 'Carbohydrate, by difference', unitName: 'G', value: carbs },
+    { nutrientName: 'Protein', unitName: 'G', value: protein },
+    { nutrientName: 'Total lipid (fat)', unitName: 'G', value: fat },
+  ];
+  const foods = [
+    { description: 'both units', dataType: 'SR Legacy', fdcId: 1, foodNutrients: [
+      { nutrientName: 'Energy', unitName: 'kJ', value: 987 }, { nutrientName: 'Energy', unitName: 'KCAL', value: 236 }, ...macros(40, 10, 5)] },
+    { description: 'kJ only', dataType: 'SR Legacy', fdcId: 2, foodNutrients: [
+      { nutrientName: 'Energy', unitName: 'kJ', value: 987 }, ...macros(40, 10, 5)] },
+    { description: 'zero energy', dataType: 'Foundation', fdcId: 3, foodNutrients: [
+      { nutrientName: 'Energy', unitName: 'KCAL', value: 0 }, ...macros(69, 14, 6)] },
+    { description: 'no energy', dataType: 'Foundation', fdcId: 4, foodNutrients: macros(69, 14, 6) },
+    { description: 'Atwater energy', dataType: 'Foundation', fdcId: 5, foodNutrients: [
+      { nutrientName: 'Energy (Atwater General Factors)', unitName: 'KCAL', value: 382 }, ...macros(69, 14, 6)] },
+    { description: 'branded', dataType: 'Branded', fdcId: 6, servingSize: 40, servingSizeUnit: 'GRM', foodNutrients: [
+      { nutrientName: 'Energy', unitName: 'KCAL', value: 375 }, ...macros(67.5, 12.5, 7.5)] },
+    { description: 'energy without a fat figure', dataType: 'Branded', fdcId: 7, foodNutrients: [
+      { nutrientName: 'Energy', unitName: 'KCAL', value: 0 }, ...macros(69, 14, 6).slice(0, 2)] },
+  ];
+  const lookup = createExternalFoodLookup(transport(url => endpoint(url) === 'usda' ? json({ foods }) : json({})));
+  const byId = new Map((await lookup.search('oats')).map(food => [food.sourceId, food]));
+  expect(['1', '2', '3', '4', '5'].map(id => byId.get(id)?.calories)).toEqual([236, 236, 386, 386, 382]);
+  expect(byId.get('6')).toMatchObject({
+    servingSize: 40, servingUnit: 'g', calories: 150, carbsG: 27, proteinG: 5, fatG: 3,
+  });
+  expect(byId.get('7')).toMatchObject({ calories: null, carbsG: 69, fatG: null });
 });
 
 it('falls back to FatSecret with the unchanged barcode and array measures', async () => {
@@ -494,4 +574,29 @@ it('keeps tokens private to each newly constructed lookup', async () => {
   await createExternalFoodLookup(request).barcode('123');
   await createExternalFoodLookup(request).barcode('123');
   expect(request.mock.calls.filter(([input]) => new URL(String(input)).hostname === 'oauth.fatsecret.com')).toHaveLength(2);
+});
+
+it.each([
+  { name: 'diet soda', per100: [0.1, 0, 0, 0], serving: 355, calories: 0 },
+  { name: 'erythritol without its polyols listed', per100: [100, 0, 0, 0], serving: 4, calories: 0 },
+  { name: 'sugar-free gum', per100: [66, 0, 0.5, 0], serving: 3, calories: 0 },
+  { name: 'cooked rice with a false 0', per100: [28, 2.7, 0.3, 0.1], serving: 100, calories: 125.5 },
+])('reads the stated 0 kcal of $name as $calories', async ({ per100: [carbs, protein, fat, sugars], serving, calories }) => {
+  const lookup = createExternalFoodLookup(transport(url => endpoint(url) === 'off-barcode' ? offProduct({
+    'energy-kcal_100g': 0, carbohydrates_100g: carbs, proteins_100g: protein, fat_100g: fat, sugars_100g: sugars,
+  }, { serving_quantity: serving }) : json({})));
+  expect(await lookup.barcode('123')).toMatchObject({ calories });
+});
+
+it('keeps the calories of gum whose sugar alcohols are not listed', async () => {
+  const lookup = createExternalFoodLookup(transport(url => endpoint(url) === 'off-barcode' ? json({ status: 1, product: {
+    product_name: 'Chewing gum', nutriments: { 'energy-kcal_100g': 160, carbohydrates_100g: 70, proteins_100g: 0, fat_100g: 0 },
+  } }) : json({})));
+  expect(await lookup.barcode('123')).toMatchObject({ calories: 160, carbs_g: 70 });
+});
+
+it('does not give a USDA household measure a weight nobody stated', async () => {
+  const foods = [{ description: 'Bar', dataType: 'Branded', fdcId: 1, householdServingFullText: '1 BAR', foodNutrients: [] }];
+  const lookup = createExternalFoodLookup(transport(url => endpoint(url) === 'usda' ? json({ foods }) : json({})));
+  expect((await lookup.search('bar'))[0].measures).toBeUndefined();
 });

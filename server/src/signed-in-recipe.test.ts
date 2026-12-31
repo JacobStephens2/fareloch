@@ -80,7 +80,7 @@ it('returns visible editor occurrences even for Recipes with Manual macros', () 
   expect(detail?.ingredients.map(({ id }) => id).sort((a, b) => a - b)).toEqual([32, 33, 34]);
   expect(detail?.ingredients.find(({ id }) => id === 32)).toEqual({
     id: 32, servings: 1.5, food_id: 10, qty: 60, unit_label: 'g',
-    name: 'Oats', brand: 'Mill', serving_size: 40, serving_unit: 'g',
+    name: 'Oats', brand: 'Mill', serving_size: 40, serving_unit: 'g', not_known: null,
     calories: 80.32, carbs_g: 13.24, protein_g: 4.46, fat_g: 1.29, measures: '[{"label":"cup"}]',
   });
   expect(getRecipeDetail(db, 1, 20)?.ingredients.map(({ id }) => id).sort((a, b) => a - b)).toEqual([30, 31]);
@@ -327,4 +327,19 @@ it.each([
   expect(updateRecipe(getDb(), userId, id, { name: 'Forbidden', ingredients: [] })).toEqual({ saved: false });
   expect(copyRecipe(getDb(), userId, id)).toBeNull();
   expect(storedRecipes(getDb())).toEqual(before);
+});
+
+it('names the numbers an old blank ingredient lacks, and not those of water or of a food typed in as 0', () => {
+  const db = getDb();
+  const add = db.prepare(`INSERT INTO foods (id, user_id, name, serving_size, serving_unit, calories, carbs_g, protein_g, fat_g, source, fetched_at)
+    VALUES (?, 1, ?, 40, 'g', 0, ?, ?, 0, ?, ?)`);
+  const ids = [101, 102, 103, 104, 105];
+  ([
+    ['Oat drink', 0, 0, 'openfoodfacts', null], ['Oats', 27, 5, 'usda', null], ['Water', 0, 0, 'usda', null],
+    ['My broth', 0, 0, 'manual', null], ['Known zero', 0, 0, 'usda', '2026-12-31 00:00:00'],
+  ] as const).forEach((row, index) => add.run(ids[index], ...row));
+  const { id } = createRecipe(db, 1, { name: 'Old bowl', ingredients: ids.map(foodId => ({ foodId, servings: 1 })) });
+  const ingredients = getRecipeDetail(db, 1, id)!.ingredients;
+  expect(ingredients.map(ingredient => ingredient.not_known)).toEqual(['calories,carbs_g,protein_g,fat_g', 'calories', null, null, null]);
+  expect(ingredients[0]).not.toHaveProperty('source');
 });

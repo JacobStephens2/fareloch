@@ -63,3 +63,31 @@ it.each([
     rmSync(directory, { recursive: true, force: true });
   }
 });
+
+it('adds the food lookup columns to an existing database without touching its rows', async () => {
+  const directory = mkdtempSync(join(tmpdir(), 'fareloch-food-migration-'));
+  const file = join(directory, 'test.db');
+  const legacy = new Database(file);
+  legacy.exec(`
+    CREATE TABLE foods (
+      id INTEGER PRIMARY KEY AUTOINCREMENT, user_id INTEGER, name TEXT NOT NULL, brand TEXT, barcode TEXT,
+      serving_size REAL NOT NULL DEFAULT 1, serving_unit TEXT NOT NULL DEFAULT 'serving',
+      calories REAL NOT NULL DEFAULT 0, carbs_g REAL NOT NULL DEFAULT 0, protein_g REAL NOT NULL DEFAULT 0,
+      fat_g REAL NOT NULL DEFAULT 0, fiber_g REAL NOT NULL DEFAULT 0, sugar_g REAL NOT NULL DEFAULT 0,
+      source TEXT NOT NULL DEFAULT 'manual', source_id TEXT, created_at TEXT
+    );
+    INSERT INTO foods (id, name, source) VALUES (7, 'Blank beans', 'openfoodfacts');
+  `);
+  legacy.close();
+  let db: Database.Database | undefined;
+  try {
+    vi.resetModules();
+    db = (await import('./db.js')).initDb(file);
+    expect(db.prepare('SELECT id, name, calories, not_known, fetched_at FROM foods').all()).toEqual([
+      { id: 7, name: 'Blank beans', calories: 0, not_known: null, fetched_at: null },
+    ]);
+  } finally {
+    if (db?.open) db.close();
+    rmSync(directory, { recursive: true, force: true });
+  }
+});

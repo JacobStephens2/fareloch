@@ -8,6 +8,8 @@ import {
   caloriesFromMacros,
   mealPulseStatus,
   phaseTargetPresets,
+  isZeroFood,
+  settlePer100,
 } from './nutrition';
 
 const oats = { calories: 150, carbs_g: 27, protein_g: 5, fat_g: 2.5 };
@@ -218,4 +220,37 @@ describe('caloriesFromMacros', () => {
     expect(caloriesFromMacros(20, 10, 5)).toBe(165);
     expect(caloriesFromMacros(10.3, 2.2, 1.1)).toBe(60);
   });
+});
+
+describe('isZeroFood', () => {
+  it.each([
+    'Water', 'Water, bottled, generic', 'Beverages, water, tap, drinking', 'Dasani Purified Water 16.9 fl oz', 'Lime Sparkling Water',
+    'Zero Sugar Seltzer', 'Club Soda', 'Coffee, black', 'Brewed Coffee', 'Cold Brew Coffee, unsweetened', 'Green Tea', 'Earl Grey Tea',
+    'Unsweetened Iced Tea', 'Diet Coke', 'Coca-Cola Coke Zero Sugar 12 oz', 'Sugar-Free Root Beer', 'Diet Tonic Water', 'Sea Salt', 'Salt, table',
+    'Stevia Leaf Extract', "Sweet'N Low", 'Zero Calorie Sweetener Packets',
+  ])('%s holds nothing', name => expect(isZeroFood(name)).toBe(true));
+
+  it.each([
+    'Oat drink', 'Coconut Water', 'Tonic Water', 'Water Crackers', 'Water chestnuts', 'Watermelon', 'Tuna in Water', 'Ham, added water',
+    'Hard Seltzer', 'Sparkling Water with Juice', 'Coffee Creamer', 'Iced Coffee Latte', 'Iced Tea', 'Sweet Tea', 'Chai Tea Latte', 'Cola',
+    'Diet Root Beer Float', 'Zero Sugar Candy', 'Salt and Vinegar Chips', 'Salted Peanuts', 'Splenda Brown Sugar Blend', 'Diet Bread', '',
+  ])('%s may hold something', name => expect(isZeroFood(name)).toBe(false));
+});
+
+describe('settlePer100 with sugar alcohols nobody stated', () => {
+  const facts = (calories: number, carbsG: number, proteinG: number, fatG: number, sugarG: number | null) =>
+    ({ calories, carbsG, proteinG, fatG, sugarG, fiberG: null });
+  it.each([
+    ['Chewing Gum', facts(160, 70, 0, 0, null)],
+    ['Polar Ice', facts(160, 70, 0, 0, 0)],
+    ['Sugar-Free Dark Chocolate', facts(380, 55, 5, 30, 0)],
+  ])('keeps the calories of %s', (name, stated) => expect(settlePer100(stated, { name })).toEqual(stated));
+
+  it.each([
+    ['Corn Flakes', facts(120, 84, 7, 1, 10)],
+    ['White Rice', facts(160, 80, 7, 0.5, 0)],
+    ['Hard Candy', facts(60, 98, 0, 0, 70)],
+    // The sugar alone holds more than this.
+    ['Bubble Gum', facts(100, 90, 0, 0, 75)],
+  ])('still doubts %s', (name, stated) => expect(settlePer100(stated, { name }).calories).toBeNull());
 });

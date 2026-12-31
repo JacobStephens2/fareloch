@@ -106,6 +106,8 @@ function initSchema() {
       source TEXT NOT NULL DEFAULT 'manual',
       source_id TEXT,
       measures TEXT,
+      not_known TEXT,
+      fetched_at TEXT,
       created_at TEXT DEFAULT (datetime('now'))
     );
 
@@ -163,6 +165,13 @@ function initSchema() {
   const foodColNames = foodCols.map((c: any) => c.name);
   if (!foodColNames.includes('measures')) {
     db.exec("ALTER TABLE foods ADD COLUMN measures TEXT");
+  }
+  // Rows saved before these columns keep NULL in both: their zeros may stand for missing numbers.
+  if (!foodColNames.includes('not_known')) {
+    db.exec('ALTER TABLE foods ADD COLUMN not_known TEXT');
+  }
+  if (!foodColNames.includes('fetched_at')) {
+    db.exec('ALTER TABLE foods ADD COLUMN fetched_at TEXT');
   }
 
   const riCols = db.prepare("PRAGMA table_info(recipe_ingredients)").all() as any[];

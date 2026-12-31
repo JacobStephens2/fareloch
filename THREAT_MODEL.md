@@ -38,6 +38,7 @@ This states what Fareloch protects, who can reach it, and which risks are accept
 - **Upstream platform compromise.** A finding whose only path is a compromised or re-pointed GitHub-owned action tag, or a compromised npm CLI release, is defence in depth. Rate it low. Third-party actions pinned by mutable tag remain worth fixing at low.
 - **Open registration.** Anyone can create an account. Account creation alone is a feature, not a finding.
 - **Shared barcode cache.** A barcode lookup by an anonymous caller stores the provider's result as a `foods` row with no owner, which every caller can then read (`foodVisibleToCaller` in `server/src/food-storage.ts`). These rows hold public product nutrition data only.
+- **The food pack is public.** `/foods-pack/` serves static product data to anyone, from any origin, without cookies. The client checks files against the checksums in the manifest, which guards against damage and not against someone who controls the site. A search or a barcode scan before the download fetches parts of the pack, so the site's access log can hint at what was searched or scanned, as `/api/foods/search` and `/api/foods/barcode/:code` already do.
 - **Guest mode stays on the device.** Guest data lives in the browser's `localStorage` (`src/local-db.ts`) and never reaches the server. Anyone with the unlocked device can read it.
 - **Anonymous food search reaches paid providers.** `/api/foods/search` and `/barcode` work without sign-in and spend the server's provider quota, bounded by the `/api` rate limit.
 

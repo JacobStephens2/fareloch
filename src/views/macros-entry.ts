@@ -1,7 +1,8 @@
 import { caloriesFromMacros, type Macros } from '../../server/src/nutrition';
 import { createMountedLifetime } from '../mounted-lifetime';
 
-type FormKind = 'quick' | 'custom' | 'manual';
+// 'label' is a Custom Food form copied from a label: a blank there is a number the label does not give.
+type FormKind = 'quick' | 'custom' | 'label' | 'manual';
 type NullableMacros = { [Field in keyof Macros]: number | null };
 type MacrosEntry<Values> = {
   read(): Values | undefined;
@@ -9,12 +10,12 @@ type MacrosEntry<Values> = {
   dispose(): void;
 };
 
-export function mountMacrosEntry(host: HTMLElement, kind: 'manual', onChange?: () => void, isParentLive?: () => boolean): MacrosEntry<NullableMacros>;
+export function mountMacrosEntry(host: HTMLElement, kind: 'manual' | 'label', onChange?: () => void, isParentLive?: () => boolean): MacrosEntry<NullableMacros>;
 export function mountMacrosEntry(host: HTMLElement, kind: 'quick' | 'custom', onChange?: () => void, isParentLive?: () => boolean): MacrosEntry<Macros>;
 export function mountMacrosEntry(host: HTMLElement, kind: FormKind, onChange?: () => void, isParentLive?: () => boolean): MacrosEntry<NullableMacros>;
 // Controls, parsing and sticky calorie overrides belong to this mounted entry, not its parent's writes.
 export function mountMacrosEntry(host: HTMLElement, kind: FormKind, onChange?: () => void, isParentLive = () => true): MacrosEntry<NullableMacros> {
-  const prefix = { quick: 'quick', custom: 'cf', manual: 'manual' }[kind];
+  const prefix = { quick: 'quick', custom: 'cf', label: 'cf', manual: 'manual' }[kind];
   host.innerHTML = `
     <div class="form-row">
       ${[['carbs', 'Carbs'], ['protein', 'Protein'], ['fat', 'Fat']].map(([name, label]) => `
@@ -36,7 +37,7 @@ export function mountMacrosEntry(host: HTMLElement, kind: FormKind, onChange?: (
   const { isLive: isMounted, signal, dispose } = createMountedLifetime(host, { ownedNodes: controls });
   const isLive = () => isMounted() && isParentLive();
   function parse(raw: string): number | null {
-    if (kind !== 'manual') return parseFloat(raw) || 0;
+    if (kind === 'quick' || kind === 'custom') return parseFloat(raw) || 0;
     if (raw.trim() === '') return null;
     const value = Number(raw);
     return Number.isFinite(value) ? value : null;
@@ -46,7 +47,9 @@ export function mountMacrosEntry(host: HTMLElement, kind: FormKind, onChange?: (
       if (!isLive()) return;
       if (control === fields.calories) overridden = true;
       else if (!overridden) {
-        fields.calories.value = String(caloriesFromMacros(
+        // Calories worked out from half a label would be too low, and would look like the label's own.
+        const partial = kind === 'label' && [fields.carbsG, fields.proteinG, fields.fatG].some(grams => grams.value.trim() === '');
+        fields.calories.value = partial ? '' : String(caloriesFromMacros(
           parseFloat(fields.carbsG.value) || 0,
           parseFloat(fields.proteinG.value) || 0,
           parseFloat(fields.fatG.value) || 0,

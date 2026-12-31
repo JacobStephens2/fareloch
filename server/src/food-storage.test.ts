@@ -45,6 +45,7 @@ it('rolls back custom creation when the saved Food cannot be read back and allow
     serving_size: 1, serving_unit: 'serving', calories: 93.125, carbs_g: 12.345,
     protein_g: 4.567, fat_g: 1.234, fiber_g: 0, sugar_g: 0,
     source: 'manual', source_id: null, measures: null, created_at: expect.any(String),
+    not_known: null, fetched_at: null,
   });
   expect(foodStorage.searchSavedFoods(db, 1, 'oats')).toEqual([food]);
 });
@@ -184,11 +185,12 @@ it('reuses barcode Foods within their exact owner and preserves barcode candidat
   const unowned = foodStorage.findBarcodeFood(db, null, barcode);
   expect(unowned).toEqual({
     ...candidate, id: expect.any(Number), user_id: null, measures: '[]', created_at: expect.any(String),
+    not_known: null, fetched_at: expect.any(String),
   });
-  expect(first).toEqual({ inserted: true, id: BigInt(unowned!.id) });
+  expect(first).toEqual(unowned);
   expect(foodStorage.findBarcodeFood(db, 1, barcode)).toBeUndefined();
   expect(foodStorage.cacheBarcodeFood(db, null, { ...candidate, name: 'Later shared oats' }))
-    .toEqual({ inserted: false, food: unowned });
+    .toEqual(unowned);
 
   foodStorage.cacheBarcodeFood(db, 1, { ...candidate, name: 'Private oats', measures: undefined });
   const owned = foodStorage.findBarcodeFood(db, 1, barcode);
@@ -210,4 +212,120 @@ it.each([
   const saved = save(db, 1, { name: 'New food' });
   expect(saved.name).toBe('New food');
   expect(foodStorage.searchSavedFoods(db, 1, 'New food')).toEqual([saved]);
+});
+
+it('stores an unknown number as unknown rather than as a known 0', () => {
+  const db = getDb();
+  const saved = foodStorage.saveExternalFood(db, 1, {
+    name: 'Bar', source: 'openfoodfacts', sourceId: '1', calories: 200, carbsG: 0, proteinG: 10, fatG: null, fiberG: null,
+  });
+  expect(saved).toMatchObject({ calories: 200, carbs_g: 0, fat_g: 0, not_known: 'fat_g,fiber_g' });
+  expect(foodStorage.barcodeFoodState(db, saved)).toBe('usable');
+});
+
+it('a number the owner fills in is known from then on', () => {
+  const db = getDb();
+  const saved = foodStorage.saveExternalFood(db, 1, {
+    name: 'Crackers', servingSize: 30, servingUnit: 'g', calories: 130, carbsG: null, proteinG: 3, fatG: null,
+    source: 'openfoodfacts', sourceId: '99',
+  });
+  expect(foodStorage.updateFood(db, 1, saved.id, { fatG: 0 })?.not_known?.split(',')).not.toContain('fat_g');
+  expect(foodStorage.updateFood(db, 1, saved.id, { name: 'Thin crackers' })?.not_known?.split(',')).toContain('carbs_g');
+});
+
+it('corrects a row saved with the old mapping when its food is picked again, once, in the serving a recipe counts in', () => {
+  const db = getDb();
+  db.exec(`
+    INSERT INTO foods (id, user_id, name, serving_size, serving_unit, calories, carbs_g, protein_g, fat_g, source, source_id)
+      VALUES (50, 1, 'My rolls', 100, 'g', 987, 40, 10, 5, 'usda', '9'),
+             (51, 1, 'Cola', 100, 'g', 0, 0, 0, 0, 'openfoodfacts', '012345678905');
+    INSERT INTO recipes (id, user_id, name) VALUES (1, 1, 'Dinner');
+    INSERT INTO recipe_ingredients (recipe_id, food_id, servings) VALUES (1, 50, 1.5);
+  `);
+  const rolls = { name: 'Rolls, dinner', source: 'usda', sourceId: '9', servingSize: 50, servingUnit: 'g', calories: 118, carbsG: 20, proteinG: 5, fatG: 2.5 };
+  expect(foodStorage.saveExternalFood(db, 1, rolls)).toMatchObject({
+    id: 50, name: 'My rolls', serving_size: 100, calories: 236, carbs_g: 40, protein_g: 10, fat_g: 5,
+  });
+  expect(foodStorage.saveExternalFood(db, 1, { ...rolls, calories: 1 })).toMatchObject({ id: 50, calories: 236 });
+
+  // An unused row takes the whole new answer, and a barcode matches however it is padded.
+  const cola = { name: 'Cola', brand: 'Fizz', source: 'openfoodfacts', sourceId: '0012345678905', servingSize: 355, servingUnit: 'ml', calories: 140, carbsG: 39 };
+  expect(foodStorage.saveExternalFood(db, 1, cola)).toMatchObject({ id: 51, brand: 'Fizz', serving_size: 355, serving_unit: 'ml', calories: 140 });
+});
+
+it('keeps the zeros of an old row for a food that holds nothing', () => {
+  const db = getDb();
+  const add = db.prepare(`INSERT INTO foods (user_id, name, barcode, serving_size, serving_unit, calories, source, source_id)
+    VALUES (1, ?, ?, 100, 'g', 0, 'openfoodfacts', ?)`);
+  const state = (name: string, code: string) => {
+    add.run(name, code, code);
+    return foodStorage.barcodeFoodState(db, foodStorage.findBarcodeFood(db, 1, code)!);
+  };
+  expect(state('Spring Water', '1')).toBe('usable');
+  expect(state('Oat drink', '2')).toBe('unusable');
+});
+
+it('judges cached barcode rows by what their numbers can be', () => {
+  const db = getDb();
+  const state = (values: string) => {
+    const { lastInsertRowid } = db.prepare(`
+      INSERT INTO foods (name, serving_size, serving_unit, calories, carbs_g, protein_g, fat_g, source, fetched_at) VALUES ('Row', ${values})
+    `).run();
+    return foodStorage.barcodeFoodState(db, foodStorage.searchSavedFoods(db, 1, 'Row').find(food => food.id === Number(lastInsertRowid))!);
+  };
+  expect(state("30, 'g', 0, 0, 0, 0, 'openfoodfacts', NULL")).toBe('unusable');
+  expect(state("30, 'g', 0, 0, 0, 0, 'openfoodfacts', datetime('now')")).toBe('usable');
+  expect(state("1, 'serving', 0, 0, 0, 0, 'manual', NULL")).toBe('usable');
+  expect(state("30, 'g', 480, 60, 13, 7, 'openfoodfacts', NULL")).toBe('doubtful');
+  expect(state("50, 'g', 190, 30, 6.5, 3.5, 'openfoodfacts', NULL")).toBe('usable');
+});
+
+it('finds the caller’s own label entry before a service row with the same barcode', () => {
+  const db = getDb();
+  db.exec("INSERT INTO foods (user_id, name, barcode, source) VALUES (1, 'Blank', '777', 'openfoodfacts')");
+  const typed = foodStorage.createCustomFood(db, 1, { name: 'From the label', barcode: '777', calories: 120 });
+  expect(foodStorage.findBarcodeFood(db, 1, '777')).toEqual(typed);
+});
+
+it('never replaces numbers the owner entered or changed when the food is picked or scanned again', () => {
+  const db = getDb();
+  db.exec(`
+    INSERT INTO foods (id, user_id, name, barcode, serving_size, serving_unit, calories, carbs_g, protein_g, fat_g, source, source_id)
+      VALUES (60, 1, 'Oats', '606', 40, 'g', 375, 67, 12, 7, 'openfoodfacts', '606');
+  `);
+  foodStorage.updateFood(db, 1, 60, { calories: 155 });
+  const found = { name: 'Provider oats', source: 'openfoodfacts', sourceId: '606', servingSize: 40, servingUnit: 'g', calories: 150, carbsG: 27, proteinG: 5, fatG: 3 };
+  expect(foodStorage.saveExternalFood(db, 1, found)).toMatchObject({ id: 60, name: 'Oats', calories: 155, carbs_g: 67 });
+  expect(foodStorage.barcodeFoodState(db, foodStorage.findBarcodeFood(db, 1, '606')!)).toBe('usable');
+
+  const typed = foodStorage.saveExternalFood(db, 1, { name: 'Typed', source: 'manual', sourceId: 'm1', calories: 100 });
+  expect(foodStorage.saveExternalFood(db, 1, { name: 'Again', source: 'manual', sourceId: 'm1', calories: 999 })).toEqual(typed);
+});
+
+it('looks an old row with macros but 0 kcal up again, unless a sweetener explains the 0', () => {
+  const db = getDb();
+  const state = (values: string) => {
+    db.exec(`INSERT OR REPLACE INTO foods (id, name, barcode, serving_size, serving_unit, calories, carbs_g, protein_g, fat_g, source)
+      VALUES (61, 'Row', '61', ${values})`);
+    return foodStorage.barcodeFoodState(db, foodStorage.findBarcodeFood(db, null, '61')!);
+  };
+  expect(state("40, 'g', 0, 27, 5, 3, 'openfoodfacts'")).toBe('unusable');
+  expect(state("4, 'g', 0, 4, 0, 0, 'openfoodfacts'")).toBe('usable');
+  expect(state("1, 'serving', 0, 27, 5, 3, 'manual'")).toBe('usable');
+  expect(state("30, 'GRM', 1210, 208, 44, 22, 'usda'")).toBe('doubtful');
+});
+
+it('scales a linked row under the unit names USDA used, and keeps the new serving when there is no weight to scale by', () => {
+  const db = getDb();
+  db.exec(`
+    INSERT INTO foods (id, user_id, name, serving_size, serving_unit, calories, source, source_id)
+      VALUES (70, 1, 'Oats', 40, 'GRM', 375, 'usda', '70'), (71, 1, 'Cola', 33, 'cl', 0, 'openfoodfacts', '71');
+    INSERT INTO recipes (id, user_id, name) VALUES (1, 1, 'Dinner');
+    INSERT INTO recipe_ingredients (recipe_id, food_id, servings) VALUES (1, 70, 1), (1, 71, 1);
+  `);
+  const per100 = { name: 'Found', servingSize: 100, servingUnit: 'g', calories: 380 };
+  expect(foodStorage.saveExternalFood(db, 1, { ...per100, source: 'usda', sourceId: '70' }))
+    .toMatchObject({ id: 70, name: 'Oats', serving_size: 40, serving_unit: 'GRM', calories: 152 });
+  expect(foodStorage.saveExternalFood(db, 1, { ...per100, source: 'openfoodfacts', sourceId: '71' }))
+    .toMatchObject({ id: 71, name: 'Cola', serving_size: 100, serving_unit: 'g', calories: 380 });
 });

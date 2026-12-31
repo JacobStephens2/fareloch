@@ -2,6 +2,7 @@ import { recipes as recipesApi } from '../api';
 import { navigate, setCleanup } from '../router';
 import { mountRecipeEditor } from './recipe-editor-session';
 import { mountRecipeList } from './recipe-list-session';
+import { foodSourcesLegend } from './food-sources';
 
 export function recipesView() {
   return {
@@ -87,6 +88,8 @@ export function recipeEditView(params: Record<string, string>) {
           ${!isNew ? '<button type="button" id="copy-recipe" class="btn btn-block" style="background:var(--border);color:var(--text)">Duplicate Recipe</button>' : ''}
           ${!isNew ? '<button type="button" id="delete-recipe" class="btn btn-danger btn-block">Delete Recipe</button>' : ''}
         </form>
+
+        ${foodSourcesLegend()}
 
         <div id="ing-modal" class="modal hidden">
           <div class="modal-content">
