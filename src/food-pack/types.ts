@@ -52,7 +52,8 @@ export class FoodPackError extends Error {
   }
 }
 
-export const PACK_FORMAT = 1;
+/** Raise this when an older reader could not use a new pack; it then answers as if there were none. */
+export const PACK_FORMAT = 2;
 
 export const SECTIONS = ['boot', 'headIndex', 'headDocs', 'prefixes', 'tailBoot', 'tailIndex', 'tailDocs', 'codeBoot', 'codes', 'vocabulary'] as const;
 export type Section = (typeof SECTIONS)[number];
@@ -91,6 +92,10 @@ export interface FoodRecord {
   ck?: 'label' | 'sources' | null;
   pop?: number;
   m?: [label: string, grams: number][];
+  /** Id of the main entry for the same product. This one is then found by barcode only. */
+  dup?: string;
+  /** Set when `n` holds typical values and not the product's own; the pack then leaves them unknown. */
+  est?: string | number | boolean;
 }
 
 export interface BuiltPack {

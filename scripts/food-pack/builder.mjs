@@ -3,7 +3,7 @@ import { createHash } from 'node:crypto';
 import { constants, deflateRawSync } from 'node:zlib';
 import { CODE_CYCLE, CODE_LENGTHS, decodeNutrient, FOOD_BIT, FOODS_PER_BLOCK } from '../../src/food-pack/food-block.ts';
 import { CODES_PER_BLOCK, PackReader } from '../../src/food-pack/pack-reader.ts';
-import { FLAG, REPEAT_SHAPE, shapeOf } from '../../src/food-pack/ranking.ts';
+import { FLAG, PLACE, PLAIN_TIERS, REPEAT_SHAPE, shapeOf } from '../../src/food-pack/ranking.ts';
 import { indexWords } from '../../src/food-pack/text.ts';
 import { PACK_FORMAT, SECTIONS } from '../../src/food-pack/types.ts';
 
@@ -32,6 +32,8 @@ export const LICENCE = {
  * product comes before a loose match of an unknown one. The head holds every tier with `head` set.
  */
 const TIERS = [
+  // Everyday foods, which the foods file marks with a very high `pop`, then the rest of USDA's plain foods.
+  { name: 'staple', bonus: 74, head: true },
   { name: 'ordinary', bonus: 62, head: true },
   { name: 'scans300', bonus: 60, head: true },
   { name: 'scans100', bonus: 54, head: true },
@@ -42,10 +44,15 @@ const TIERS = [
   { name: 'scans2', bonus: 15, head: true },
   { name: 'scans1', bonus: 9, head: true },
   { name: 'unscanned', bonus: 0, head: false },
-  { name: 'incomplete', bonus: -25, head: false },
-  { name: 'unnamed', bonus: -60, head: false },
+  { name: 'incomplete', bonus: -45, head: false },
+  // Second entries of a product, and foods with no name. They are left out of the word index.
+  { name: 'barcodeOnly', bonus: 0, head: false },
 ];
-const SCAN_TIERS = [[300, 1], [100, 2], [30, 3], [10, 4], [5, 5], [3, 6], [2, 7], [1, 8]];
+const [STAPLE, ORDINARY, UNSCANNED, INCOMPLETE, BARCODE_ONLY] = ['staple', 'ordinary', 'unscanned', 'incomplete', 'barcodeOnly'].map(name => TIERS.findIndex(tier => tier.name === name));
+/** For USDA entries that are really a brand's product. */
+const BRANDED_DISH = TIERS.findIndex(tier => tier.name === 'scans3');
+const STAPLE_SCANS = 1000;
+const SCAN_TIERS = [300, 100, 30, 10, 5, 3, 2, 1].map((least, i) => [least, PLAIN_TIERS + i]);
 
 /** Words that say little about which food it is; they count nothing toward the length of a name. */
 const MINOR_WORDS = new Set(indexWords([
@@ -66,9 +73,11 @@ function nameParts(food, brandWords) {
   const telling = words => words.filter(word => !MINOR_WORDS.has(word) && !brandWords.has(word) && !/^\d+$/.test(word));
   const segments = text.split(/\s*[,;(]\s*/).filter(Boolean);
   while (segments.length > 1 && (GROUPS.has(segments[0].toLowerCase()) && telling(indexWords(segments[1])).length || !telling(indexWords(segments[0])).length)) segments.shift();
-  const heading = telling(indexWords(segments[0] ?? ''));
+  const first = indexWords(segments[0] ?? food.name);
+  // "Oreo Original" by Oreo has nothing but the brand to be headed by.
+  const heading = [telling(first), first.filter(word => !MINOR_WORDS.has(word)), first].find(words => words.length) ?? [];
   return {
-    heading: heading.length ? heading : indexWords(segments[0] ?? food.name),
+    heading,
     qualifying: telling(indexWords(segments.slice(1).join(' '))),
   };
 }
@@ -138,7 +147,7 @@ export function pack(bytes, dictionary) {
 const amount = value => (typeof value === 'number' && Number.isFinite(value) && value >= 0 && value < 1e5 ? value : null);
 const oneLine = text => (text == null ? '' : String(text).replace(/[\s\u0000-\u001f]+/g, ' ').trim());
 
-/** Checks one line of the foods file and works out where the food belongs. Returns null for a line with no use. */
+/** Checks one line of the foods file. Returns null for a line with no use. */
 export function prepareFood(record) {
   const digits = /^\d+$/.test(record.code ?? '') ? record.code : null;
   const significant = digits?.replace(/^0+/, '') ?? '';
@@ -148,19 +157,16 @@ export function prepareFood(record) {
   const name = oneLine(record.name).slice(0, 160);
   const id = String(record.id ?? record.code ?? '');
   if ((!name && !code) || !id) return null;
-  const nutrients = Array.from({ length: 6 }, (_, i) => amount(record.n?.[i]));
+  const nutrients = Array.from({ length: 6 }, (_, i) => record.est ? null : amount(record.n?.[i]));
   const usda = record.src === 'usda';
-  const scans = Number(record.pop) || 0;
   const complete = nutrients.slice(0, 4).every(value => value !== null);
-  let tier = usda && !code ? 0 : SCAN_TIERS.find(([least]) => scans >= least)?.[1] ?? 9;
-  // USDA also lists restaurant dishes and baby formula by brand; they are not what a plain word means.
-  if (!tier && (/^[A-Z][a-z]?[A-Z' &.-]{4,}[,\s]/.test(name) || /^(?:infant formula|babyfood|baby food|toddler)/i.test(name))) tier = 4;
-  if (!name) tier = 11;
-  else if (!complete && tier) tier = nutrients[0] === null || tier >= 8 ? 10 : tier + 1;
   return {
-    code, name, id, usda, tier, scans, nutrients,
+    code, name, id, usda, nutrients, complete,
+    scans: Number(record.pop) || 0,
+    mainId: record.dup ? String(record.dup) : null,
+    tier: ORDINARY,
     // Among equal ordinary foods the plainest comes first.
-    order: tier ? 0 : (/\b(?:raw|NFS|plain|whole)\b/.test(name) ? 0 : /\bcooked\b/.test(name) ? 10 : 200) + (/\bskin\b|\badded\b|ingredient/.test(name) ? 40 : 0) + (GROUPS.has(name.split(',')[0].toLowerCase()) ? 30 : 0) + name.length,
+    order: !usda || code ? 0 : (/\b(?:raw|NFS|plain|whole)\b/.test(name) ? 0 : /\bcooked\b/.test(name) ? 10 : 200) + (/\bskin\b|\badded\b|ingredient/.test(name) ? 40 : 0) + (GROUPS.has(name.split(',')[0].toLowerCase()) ? 30 : 0) + name.length - (record.pop >= STAPLE_SCANS ? record.pop : 0),
     number: code ? Number(code) : Infinity,
     brand: oneLine(record.brand).slice(0, 80),
     serving: record.sv > 0 && record.sv < 1e5 ? Math.round(record.sv * 100) : 0,
@@ -169,6 +175,115 @@ export function prepareFood(record) {
     checked: record.ck === 'label' ? FOOD_BIT.checkedLabel : record.ck === 'sources' ? FOOD_BIT.checkedSources : 0,
     measures: (record.m ?? []).filter(([label, grams]) => oneLine(label) && grams > 0).map(([label, grams]) => `${Number(grams)} ${oneLine(label)}`),
   };
+}
+
+/** Hides second entries of a product behind the main one, which takes over their scans. */
+function joinEntries(foods) {
+  const byId = new Map(foods.map(food => [food.id, food]));
+  for (const food of foods) {
+    const main = food.mainId === null || food.mainId === food.id ? null : byId.get(food.mainId);
+    // A main entry that is missing, or knows less, does not hide this one.
+    if (!main || main.mainId !== null || (main.nutrients[0] === null && food.nutrients[0] !== null)) food.mainId = null;
+    else main.scans += food.scans;
+  }
+}
+
+/**
+ * Learns from the foods which words are brands. A word is a brand word when much of its use is in the brand field of
+ * a brand with several products: "oreo" and "kraft" are, "banana" is not in spite of Banana Boat.
+ */
+export function learnBrands(foods) {
+  const brands = new Map();
+  const uses = new Map();
+  const count = (map, key, by = 1) => map.set(key, (map.get(key) ?? 0) + by);
+  for (const food of foods) {
+    food.words = indexWords(food.name).slice(0, 30);
+    food.brandWords = indexWords(food.brand).slice(0, 8);
+    food.brandKey = food.brandWords.join(' ');
+    if (food.mainId !== null) continue;
+    if (food.brandKey) {
+      const brand = brands.get(food.brandKey) ?? { foods: 0, scans: 0 };
+      brand.foods++;
+      brand.scans += food.scans;
+      brands.set(food.brandKey, brand);
+    }
+    for (const word of new Set([...food.words, ...food.brandWords])) count(uses, word);
+  }
+  const established = key => brands.get(key)?.foods >= 5 || brands.get(key)?.scans >= 20;
+  const own = new Map();
+  for (const [key, { foods: size }] of brands) if (established(key)) for (const word of new Set(key.split(' '))) count(own, word, size);
+  const words = new Set([...own].filter(([word, size]) => size >= 5 && size >= uses.get(word) * 0.35).map(([word]) => word));
+
+  // Some brands are named after food: Sprouts, Chestnut Hill. A word is proper when many foods named so carry the
+  // brand, and USDA, which writes plain words small, does not write it small or only by accident.
+  const named = new Map();
+  const ownNamed = new Map();
+  const small = new Map();
+  const capital = new Map();
+  const insideName = new Set();
+  for (const food of foods) {
+    if (food.mainId !== null) continue;
+    for (const word of new Set(food.words)) if (words.has(word)) {
+      count(named, word);
+      if (food.brandWords.includes(word)) count(ownNamed, word);
+    }
+    if (food.usda && !food.code) for (const words of food.name.match(/(?<![\p{L}'’])\p{Ll}[\p{L}'’]*(?: \p{Ll}[\p{L}'’]*)*/gu) ?? []) {
+      const run = indexWords(words);
+      run.forEach((word, i) => { count(small, word); count(small, `${run[i - 1]} ${word}`); });
+    }
+    if (food.usda && !food.code) for (const found of food.name.matchAll(/(?<![\p{L}'’])\p{Lu}[\p{L}'’]*/gu)) for (const word of indexWords(found[0])) {
+      count(capital, word);
+      if (found.index) insideName.add(word);
+    }
+  }
+  const proper = new Set([...words].filter(word => {
+    const own = (ownNamed.get(word) ?? 0) / (named.get(word) || 1);
+    // A capital at the start of a name says nothing, so "Boar, wild" needs better proof than "Kudos Whole Grain Bar".
+    return (small.get(word) ?? 0) * 10 <= (capital.get(word) ?? 0) && own >= (insideName.has(word) ? 0.3 : 0.5);
+  }));
+
+  // Oreo belongs to Nabisco as well: a company with a good part of the foods that name a brand is no stranger to it.
+  const makers = new Map();
+  for (const food of foods) {
+    if (food.mainId !== null || !food.brandKey) continue;
+    for (const word of new Set(food.words)) {
+      if (!proper.has(word) || food.brandWords.includes(word)) continue;
+      if (!makers.has(word)) makers.set(word, { all: 0, by: new Map() });
+      makers.get(word).all++;
+      count(makers.get(word).by, food.brandKey);
+    }
+  }
+  const stranger = (word, food) => {
+    if (!food.brandKey || !proper.has(word) || food.brandWords.includes(word)) return false;
+    const { all, by } = makers.get(word);
+    return by.get(food.brandKey) < Math.max(3, all / 10);
+  };
+  /** The brand words in a USDA name: "Hershey's", or "Oscar Mayer" in capitals. */
+  const inName = name => {
+    const capitals = [...name.matchAll(/(?<![\p{L}'’])\p{Lu}[\p{L}'’&-]*(?: \p{Lu}[\p{L}'’&-]*)*/gu)].map(([run]) => run.split(' ').flatMap(word => indexWords(word)));
+    const found = new Set();
+    for (const run of capitals) run.forEach((word, i) => {
+      const pair = i ? `${run[i - 1]} ${word}` : '';
+      if (proper.has(word)) found.add(word);
+      else if (pair && established(pair) && !small.has(pair)) found.add(run[i - 1]).add(word);
+    });
+    return found;
+  };
+  return { words, spelled: own.keys(), established, stranger, inName };
+}
+
+function chooseTier(food, brands) {
+  if (!food.name || food.mainId !== null) return BARCODE_ONLY;
+  if (food.nutrients[0] === null) return INCOMPLETE;
+  if (food.usda && !food.code && food.brandKey) return UNSCANNED;
+  if (food.usda && !food.code) {
+    // USDA also lists products, restaurant dishes and baby formula by brand; a plain word does not mean those.
+    if (food.scans >= STAPLE_SCANS) return STAPLE;
+    food.named = brands.inName(food.name);
+    return food.named.size || /^[A-Z][a-z]?[A-Z' &.-]{4,}[,\s]/.test(food.name) || /^(?:infant formula|babyfood|baby food|toddler)/i.test(food.name) ? BRANDED_DISH : ORDINARY;
+  }
+  const tier = SCAN_TIERS.find(([least]) => food.scans >= least)?.[1] ?? UNSCANNED;
+  return food.complete ? tier : tier >= UNSCANNED - 1 ? INCOMPLETE : tier + 1;
 }
 
 export function encodeNutrient(value, serving) {
@@ -239,16 +354,14 @@ function buildDictionary(foods) {
 }
 
 /** Word flags for every food, plus the paired and joined spellings that foods themselves use ("kit kat", "kitkat"). */
-function indexFoods(foods) {
+function indexFoods(foods, brands) {
   const wordIds = new Map();
   const postings = { word: [], food: [], flags: [] };
-  const names = foods.map(food => indexWords(food.name).slice(0, 30));
-  const brands = foods.map(food => indexWords(food.brand).slice(0, 8));
-
   const uses = new Map();
   const pairs = new Map();
   for (let i = 0; i < foods.length; i++) {
-    for (const words of [names[i], brands[i]]) {
+    if (foods[i].tier === BARCODE_ONLY) continue;
+    for (const words of [foods[i].words, foods[i].brandWords]) {
       for (let j = 0; j < words.length; j++) {
         uses.set(words[j], (uses.get(words[j]) ?? 0) + 1);
         if (j + 1 < words.length && words[j].length > 1 && words[j + 1].length > 1) {
@@ -271,30 +384,33 @@ function indexFoods(foods) {
   const seen = new Set();
   for (let i = 0; i < foods.length; i++) {
     const food = foods[i];
-    if (!food.name) continue;
-    const name = names[i];
-    const brand = brands[i];
-    const inBrand = new Set(brand);
+    if (food.tier === BARCODE_ONLY) continue;
+    const { words: name, brandWords: brand } = food;
+    const inBrand = new Set(brand.length ? brand : food.named);
     const key = `${name.join(' ')}|${brand.join(' ')}`;
     const { heading, qualifying } = nameParts(food, inBrand);
     const headWords = new Set(heading);
     const shape = seen.has(key) ? REPEAT_SHAPE : shapeOf(headWords.size, new Set(qualifying).size);
     seen.add(key);
+    const established = brands.established(food.brandKey);
+    const place = word => (brands.stranger(word, food) ? PLACE.qualifying
+      : headWords.has(word) ? PLACE.heading
+      : !inBrand.has(word) ? PLACE.qualifying
+      : name.includes(word) ? (brand.length ? PLACE.named : PLACE.qualifying)
+      : established && brands.words.has(word) ? PLACE.brand : PLACE.qualifying);
     const flags = new Map();
-    const add = (word, flag) => flags.set(word, (flags.get(word) ?? shape) | flag);
-    for (const [words, flag] of [[name, FLAG.inName], [brand, 0]]) {
+    const add = (word, at) => { if (!flags.has(word)) flags.set(word, shape | at); };
+    for (const words of [name, brand]) for (const word of words) add(word, place(word));
+    for (const words of [name, brand]) {
       for (let j = 0; j < words.length; j++) {
-        const at = flag && headWords.has(words[j]) ? flag | FLAG.inHead : flag;
-        add(words[j], at);
         const pair = pairs.get(words[j]);
-        if (pair?.split) pair.words.forEach(word => add(word, at));
+        if (pair?.split) pair.words.forEach(word => add(word, place(words[j])));
         const joined = j + 1 < words.length ? words[j] + words[j + 1] : '';
-        if (joined && pairs.get(joined)?.join) add(joined, at);
+        if (joined && pairs.get(joined)?.join) add(joined, place(words[j]));
       }
     }
-    if (heading.length) {
-      add(heading[0], FLAG.first);
-      add(heading[heading.length - 1], FLAG.last);
+    for (const [word, flag] of [[heading[0], FLAG.first], [heading.at(-1), FLAG.last]]) {
+      if (word && !brands.stranger(word, food)) flags.set(word, flags.get(word) | flag);
     }
     for (const [word, flag] of flags) {
       let id = wordIds.get(word);
@@ -363,17 +479,20 @@ function encodeIndex(index, from, to, targetBytes) {
   return { firstWords, blocks };
 }
 
-function encodeVocabulary(index) {
+function encodeVocabulary(index, foods, brands) {
   const words = [];
+  const trusted = new Set(brands.spelled);
+  for (const food of foods) if (food.tier < PLAIN_TIERS) for (const word of food.words) trusted.add(word);
+  const least = index.food.length > 1e6 ? 12 : 1;
   for (let id = 0; id < index.words.length; id++) {
     const count = index.starts[id + 1] - index.starts[id];
-    if (index.words[id].length > 1 && !/\d/.test(index.words[id]) && count >= (index.starts.at(-1) > 1e6 ? 12 : 1)) words.push([index.words[id], count]);
+    if (index.words[id].length > 1 && !/\d/.test(index.words[id]) && (count >= least || trusted.has(index.words[id]))) words.push([index.words[id], count]);
   }
   words.sort((a, b) => (a[0] < b[0] ? -1 : 1));
   const out = new Writer();
   out.varint(words.length);
   out.words(words.map(([word]) => word));
-  for (const [, count] of words) out.byte(Math.round(Math.log2(count)));
+  for (const [word, count] of words) out.byte(Math.round(Math.log2(count)) | (trusted.has(word) ? 128 : 0));
   return pack(out.done());
 }
 
@@ -417,6 +536,9 @@ export async function buildPack(records, { version, created = new Date().toISOSt
     const food = prepareFood(record);
     if (food) foods.push(food);
   }
+  joinEntries(foods);
+  const brands = learnBrands(foods);
+  for (const food of foods) food.tier = chooseTier(food, brands);
   foods.sort((a, b) => a.tier - b.tier || a.number - b.number || a.order - b.order || (a.name < b.name ? -1 : a.name > b.name ? 1 : 0));
   // Barcodes are read forward from the first food of a tier, so coded foods must come first in each.
   const tierStarts = TIERS.map((_, tier) => {
@@ -434,13 +556,13 @@ export async function buildPack(records, { version, created = new Date().toISOSt
   };
   const parts = { headDocs: foodBlocks(0, headFoods), tailDocs: foodBlocks(headFoods, foods.length) };
   log('foods written');
-  const index = indexFoods(foods);
+  const index = indexFoods(foods, brands);
   log(`${index.words.length} words, ${index.food.length} postings`);
   const head = encodeIndex(index, 0, headFoods, 12_000);
   const tail = encodeIndex(index, headFoods, foods.length, 40_000);
   parts.headIndex = head.blocks;
   parts.tailIndex = tail.blocks;
-  parts.vocabulary = [encodeVocabulary(index)];
+  parts.vocabulary = [encodeVocabulary(index, foods, brands)];
   const codes = encodeCodes(foods, tierStarts);
   parts.codeBoot = [codes.boot];
   parts.codes = codes.blocks;
@@ -495,12 +617,13 @@ export async function buildPack(records, { version, created = new Date().toISOSt
         return files.push(file) - 1;
       });
     }
-    const counts = { ordinary: tierStarts[1], usda: 0, openfoodfacts: 0, withBarcode: 0, checkedLabel: 0, checkedSources: 0, incomplete: 0 };
+    const counts = { ordinary: tierStarts[PLAIN_TIERS], usda: 0, openfoodfacts: 0, withBarcode: 0, checkedLabel: 0, checkedSources: 0, incomplete: 0, barcodeOnly: 0 };
     for (const food of foods) {
       counts[food.usda ? 'usda' : 'openfoodfacts']++;
       if (food.code) counts.withBarcode++;
       if (food.checked) counts[food.checked === FOOD_BIT.checkedLabel ? 'checkedLabel' : 'checkedSources']++;
-      if (food.nutrients.slice(0, 4).includes(null)) counts.incomplete++;
+      if (!food.complete) counts.incomplete++;
+      if (food.tier === BARCODE_ONLY) counts.barcodeOnly++;
     }
     const manifest = {
       format: PACK_FORMAT, version: '', created, foods: foods.length, bytes: files.reduce((sum, file) => sum + file.bytes, 0),

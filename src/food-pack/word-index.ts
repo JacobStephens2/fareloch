@@ -1,5 +1,5 @@
 import { ByteReader } from './bytes.ts';
-import { FLAG, HIT, scoreHit } from './ranking.ts';
+import { FLAG, HIT, PLACE, PLAIN_TIERS, scoreHit } from './ranking.ts';
 
 /** One acceptable form of a query word. Cost counts how far it is from what was typed. */
 export interface Alternative {
@@ -175,7 +175,8 @@ export class WordIndex {
           const flags = bytes[flagAt++];
           const seen = stage[doc];
           if (seen === step) {
-            const hit = (flags & FLAG.inHead ? HIT.heading : flags & FLAG.inName ? HIT.qualifying : HIT.brand) + costHit;
+            const place = flags & FLAG.place;
+            const hit = (place === PLACE.heading ? HIT.heading : place === PLACE.qualifying ? HIT.qualifying : place ? HIT.named : HIT.brand) + costHit;
             const ends = (flags & (FLAG.first | FLAG.last)) << 7;
             if (step === 0) {
               candidates[candidateCount++] = doc;
@@ -196,7 +197,7 @@ export class WordIndex {
     const tierOf = this.tierLookup();
     const ordinary: Match[] = [];
     const products: Match[] = [];
-    const firstProduct = this.tiers.starts[1] ?? 0;
+    const firstProduct = this.tiers.starts[PLAIN_TIERS] ?? 0;
     let total = 0;
     for (let i = 0; i < candidates.length; i++) {
       const local = candidates[i];

@@ -2,6 +2,7 @@ import { barcodeNumbers } from './barcode.ts';
 import { ByteReader } from './bytes.ts';
 import { FOODS_PER_BLOCK, readFood } from './food-block.ts';
 import { inflate } from './inflate.ts';
+import { PLAIN_TIERS } from './ranking.ts';
 import { compareMatches, type Match, type QueryWord, type Tiers, WordIndex } from './word-index.ts';
 import { parseQuery, spellingList, type SpellingList } from './query.ts';
 import type { PackFood, PackManifest, Section } from './types.ts';
@@ -105,6 +106,7 @@ const FOOD_BLOCK_CACHE = 192;
 const SPARE_MATCHES = 4;
 /** Before the download, this many popular foods save fetching the tail. */
 const ENOUGH_ONLINE = 10;
+const RARE_WORD = 40;
 /** With this many head postings to read, a query that popular foods already answer skips the tail. */
 const BROAD_QUERY = 15_000;
 
@@ -187,7 +189,7 @@ export class PackReader {
     if (!query.words.length || limit < 1) return [];
     const boot = await this.boot();
     const matches = await this.rank(query, boot, limit + SPARE_MATCHES);
-    const foods = await this.foods(mix(matches, this.tiers.starts[1] ?? 0).slice(0, limit + SPARE_MATCHES));
+    const foods = await this.foods(mix(matches, this.tiers.starts[PLAIN_TIERS] ?? 0).slice(0, limit + SPARE_MATCHES));
     return distinct(foods).slice(0, limit);
   }
 
@@ -204,13 +206,15 @@ export class PackReader {
     }
     const enough = Math.min(limit, 3);
     const strict = await this.match(query.words, boot, limit);
-    const spelling = strict.matches.length < enough || this.source.local ? await this.vocabulary() : null;
+    // Before the download, the word list is fetched only for a word so rare that it may be a slip.
+    const rare = strict.sizes.some((size, i) => size < RARE_WORD && query.typed[i].length > 3);
+    const spelling = strict.matches.length < enough || this.source.local || rare ? await this.vocabulary() : null;
     if (!spelling) return strict.matches;
 
     let matches = strict.matches;
-    for (const words of query.corrections(spelling, strict.sizes, strict.matches.length >= enough)) {
+    for (const { words, instead } of query.corrections(spelling, strict.sizes, strict.matches.length >= enough)) {
       const more = await this.match(words, boot, limit);
-      matches = merge(matches, more.matches, limit);
+      matches = instead ? more.matches : merge(matches, more.matches, limit);
       if (matches.length >= enough) break;
     }
     if (!matches.length && query.words.length > 2) {
@@ -316,7 +320,7 @@ export class PackReader {
   async rankPrefix(prefix: string, limit = RANKED_PER_PREFIX): Promise<number[]> {
     const boot = await this.boot();
     const prepared = await boot.head.prepare(parseQuery(prefix).words);
-    return mix(boot.head.match(prepared, limit).matches, this.tiers.starts[1] ?? 0).slice(0, limit);
+    return mix(boot.head.match(prepared, limit).matches, this.tiers.starts[PLAIN_TIERS] ?? 0).slice(0, limit);
   }
 }
 

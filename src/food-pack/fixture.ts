@@ -2,11 +2,11 @@
 import type { FileStore } from './store.ts';
 import type { BuiltPack, FoodRecord, PackManifest } from './types.ts';
 
-function ordinary(id: string, name: string, n: FoodRecord['n'], m?: FoodRecord['m']): FoodRecord {
+export function ordinary(id: string, name: string, n: FoodRecord['n'], m?: FoodRecord['m']): FoodRecord {
   return { code: null, name, brand: null, sv: null, su: 'g', sl: null, n, src: 'usda', id, ck: null, pop: 5, m };
 }
 
-function product(code: string, name: string, brand: string | null, pop: number, extra: Partial<FoodRecord> = {}): FoodRecord {
+export function product(code: string, name: string, brand: string | null, pop: number, extra: Partial<FoodRecord> = {}): FoodRecord {
   return { code, name, brand, sv: 30, su: 'g', sl: '1 serving', n: [400, 60, 10, 12, 3, 20], src: 'openfoodfacts', id: code, ck: null, pop, ...extra };
 }
 
