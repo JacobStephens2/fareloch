@@ -3,6 +3,11 @@ import { VitePWA } from 'vite-plugin-pwa';
 import { readFileSync } from 'node:fs';
 
 export default defineConfig(({ mode }) => ({
+  build: {
+    rollupOptions: {
+      input: mode === 'android' ? 'index.html' : ['index.html', 'about/index.html'],
+    },
+  },
   plugins: [
     VitePWA({
       disable: mode === 'android',
@@ -38,7 +43,7 @@ export default defineConfig(({ mode }) => ({
         clientsClaim: true,
         globPatterns: ['**/*.{js,css,html,png,svg,woff2}'],
         navigateFallback: '/index.html',
-        navigateFallbackDenylist: [/^\/api\//, /^\/agents\.md(?:\?|$)/],
+        navigateFallbackDenylist: [/^\/api\//, /^\/(?:agents\.md|llms\.txt)(?:\?|$)/, /^\/about(?:\/|\?|$)/],
         // No runtime caching for /api/: every API read carries the caller's login, and
         // a shared cache would serve one account's data to the next.
       },

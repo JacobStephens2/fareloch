@@ -14,7 +14,7 @@ it('builds web PWA and native assets without the test runner installed', async (
 
   try {
     const configs = (await readdir(root)).filter(name => /^tsconfig.*\.json$/.test(name));
-    for (const path of ['src', 'server/src', 'public', 'android', 'capacitor.config.ts', 'package.json', 'vite.config.ts', 'index.html', ...configs]) {
+    for (const path of ['src', 'server/src', 'public', 'about', 'android', 'capacitor.config.ts', 'package.json', 'vite.config.ts', 'index.html', ...configs]) {
       await cp(join(root, path), join(stage, path), { recursive: true });
     }
 

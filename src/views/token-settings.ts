@@ -14,7 +14,8 @@ export const tokenSettings = `
   <section id="api-tokens" class="settings-section">
     <h3>API tokens</h3>
     <p>Connect an agent to your Fareloch account. Give each agent its own token so you can revoke access separately.</p>
-    <p><a href="${API_BASE}/../agents.md" target="_blank" rel="noopener">Agent guide</a> ·
+    <p><a href="${API_BASE}/../about/#install" target="_blank" rel="noopener">Install the skill</a> ·
+      <a href="${API_BASE}/../agents.md" target="_blank" rel="noopener">Agent guide</a> ·
       <a href="${API_BASE}/openapi.json" target="_blank" rel="noopener">OpenAPI</a></p>
     <button id="manage-tokens" class="btn btn-outline btn-block" aria-expanded="false" aria-controls="token-panel">Manage API tokens</button>
     <div id="token-panel" hidden>

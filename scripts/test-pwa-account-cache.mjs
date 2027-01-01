@@ -42,7 +42,7 @@ try {
       response.end('{"error":"Not authenticated"}');
       return;
     }
-    const file = join(stage, pathname === '/' ? 'index.html' : pathname);
+    const file = join(stage, pathname.endsWith('/') ? pathname + 'index.html' : pathname);
     try {
       const body = await readFile(file);
       response.writeHead(200, { 'Content-Type': types[extname(file)] || 'application/octet-stream', 'Cache-Control': 'no-store' });
@@ -68,6 +68,20 @@ try {
   await page.evaluate(async () => { await navigator.serviceWorker.ready; });
   await page.reload();
   await page.waitForFunction(() => !!navigator.serviceWorker.controller);
+
+  // A controlled tab must still be able to leave the app shell for the public demo.
+  await page.getByRole('link', { name: /Explore Fareloch/ }).click();
+  await page.waitForURL(origin + '/about/');
+  await page.locator('#lunch').click();
+  await page.locator('#protein').click();
+  assert.match(await page.locator('#reply').innerText(), /48 g of protein/);
+  await page.locator('#lunch').click();
+  await page.locator('#protein').click();
+  assert.match(await page.locator('#reply').innerText(), /86 g of protein/);
+  await page.getByRole('navigation').getByRole('link', { name: 'Open app' }).click();
+  await page.locator('#login-form').waitFor();
+  await page.waitForFunction(() => !!navigator.serviceWorker.controller);
+  console.log('PASS: the public demo is reachable from the installed app and returns to sign-in');
 
   const barcode = '/api/foods/barcode/012345678905';
   const readAs = account => page.evaluate(async ({ path, token }) => {
