@@ -38,17 +38,8 @@ export default defineConfig(({ mode }) => ({
         clientsClaim: true,
         globPatterns: ['**/*.{js,css,html,png,svg,woff2}'],
         navigateFallback: '/index.html',
-        runtimeCaching: [
-          {
-            urlPattern: ({ url }) => url.pathname.startsWith('/api/') &&
-              !['/api/auth/me', '/api/foods/entered', '/api/recipes'].includes(url.pathname),
-            handler: 'NetworkFirst',
-            options: {
-              cacheName: 'api-cache',
-              expiration: { maxEntries: 50, maxAgeSeconds: 300 },
-            },
-          },
-        ],
+        // No runtime caching for /api/: every API read carries the caller's login, and
+        // a shared cache would serve one account's data to the next.
       },
     }),
     {

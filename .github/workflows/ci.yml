@@ -55,6 +55,9 @@ jobs:
       - name: Test Android upgrade
         run: npm run test:android-upgrade
 
+      - name: Test PWA account isolation
+        run: npm run test:pwa-account-cache
+
       - name: Build frontend
         run: npm run build
 

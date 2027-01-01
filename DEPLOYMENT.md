@@ -105,6 +105,13 @@ cd /var/www/macros.stephens.page
 npm run build
 ```
 
+The web build's PWA worker precaches the app shell only: it never stores or serves
+`/api/` responses, because each carries the caller's login. Signed-in logout deletes
+the `api-cache` that earlier workers filled. Run `npm run test:pwa-account-cache`
+with Chrome installed to check that a built worker cannot serve one account's API
+response to another. Set `CHROME_BIN` to use a specific Chrome or Chromium
+executable.
+
 ### Backend
 
 ```bash
