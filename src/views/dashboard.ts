@@ -1,3 +1,4 @@
+import { dashboardTargets, totalMacros } from '../../server/src/nutrition';
 import { dailyChecks as dailyChecksApi, meals as mealsApi, workoutDays as workoutDaysApi } from '../api';
 import { state, formatDate, todayStr, toLocalDateStr } from '../state';
 import { navigate, setCleanup } from '../router';
@@ -14,21 +15,8 @@ function formatDateSub(dateStr: string): string {
 }
 
 function getTargets(isWorkout: boolean) {
-  const user = state.user;
-  if (isWorkout && user) {
-    return {
-      cal: user.workoutTargetCalories || user.targetCalories || 2890,
-      carbs: user.workoutTargetCarbsG || user.targetCarbsG || 380,
-      protein: user.workoutTargetProteinG || user.targetProteinG || 170,
-      fat: user.workoutTargetFatG || user.targetFatG || 80,
-    };
-  }
-  return {
-    cal: user?.targetCalories || 2590,
-    carbs: user?.targetCarbsG || 340,
-    protein: user?.targetProteinG || 150,
-    fat: user?.targetFatG || 70,
-  };
+  const { calories, carbsG, proteinG, fatG } = dashboardTargets(state.user, isWorkout);
+  return { cal: calories, carbs: carbsG, protein: proteinG, fat: fatG };
 }
 
 export function dashboardView() {
@@ -494,15 +482,8 @@ function mountDashboardDateSession(root: HTMLElement, initialDate: string) {
   selectDate(initialDate);
 
   function updateMacroSummary(mealList: MealLog[]) {
-    const totals = mealList.reduce(
-      (acc, m) => ({
-        calories: acc.calories + m.calories,
-        carbs: acc.carbs + m.carbs_g,
-        protein: acc.protein + m.protein_g,
-        fat: acc.fat + m.fat_g,
-      }),
-      { calories: 0, carbs: 0, protein: 0, fat: 0 }
-    );
+    const { calories, carbsG, proteinG, fatG } = totalMacros(mealList);
+    const totals = { calories, carbs: carbsG, protein: proteinG, fat: fatG };
 
     const t = getTargets(isWorkout);
     const targetCal = t.cal;

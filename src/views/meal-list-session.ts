@@ -1,7 +1,7 @@
 import { meals } from '../api';
 import { createMountedLifetime } from '../mounted-lifetime';
 import type { MealLog, MealType } from '../types';
-import { mealPulseStatus } from '../../server/src/nutrition';
+import { mealPulseStatus, mealTargets, totalMacros } from '../../server/src/nutrition';
 
 const MEAL_ORDER: MealType[] = ['breakfast', 'lunch', 'dinner', 'snack'];
 const MEAL_LABELS: Record<MealType, string> = {
@@ -34,25 +34,13 @@ export function mountMealListSession(container: HTMLElement, {
   let html = '';
   for (const type of MEAL_ORDER) {
     const items = grouped[type];
-    const subtotals = items.reduce(
-      (acc, m) => ({
-        cal: acc.cal + m.calories,
-        c: acc.c + m.carbs_g,
-        p: acc.p + m.protein_g,
-        f: acc.f + m.fat_g,
-      }),
-      { cal: 0, c: 0, p: 0, f: 0 }
-    );
-
-    // Per-meal target: daily / 4 (equal split)
-    const mealTargetCal = targets.cal / 4;
-    const mealTargetC = Math.round(targets.carbs / 4);
-    const mealTargetP = targets.protein / 4;
-    const mealTargetF = Math.round(targets.fat / 4);
-    const mealStatus = mealPulseStatus(
-      { calories: subtotals.cal, carbsG: subtotals.c, proteinG: subtotals.p, fatG: subtotals.f },
-      { calories: mealTargetCal, carbsG: mealTargetC, proteinG: mealTargetP, fatG: mealTargetF },
-    );
+    const totals = totalMacros(items);
+    const subtotals = { cal: totals.calories, c: totals.carbsG, p: totals.proteinG, f: totals.fatG };
+    const goal = mealTargets({
+      calories: targets.cal, carbsG: targets.carbs, proteinG: targets.protein, fatG: targets.fat,
+    });
+    const { calories: mealTargetCal, carbsG: mealTargetC, proteinG: mealTargetP, fatG: mealTargetF } = goal;
+    const mealStatus = mealPulseStatus(totals, goal);
 
     html += `
       <div class="meal-section ${mealStatus}">

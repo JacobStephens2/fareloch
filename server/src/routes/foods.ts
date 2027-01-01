@@ -1,3 +1,5 @@
+import { listRecipes } from '../signed-in-recipe.js';
+import { rejectWrite, trackingWrite } from '../middleware/tracking-write.js';
 import { Router, Request, Response } from 'express';
 import { getDb } from '../db.js';
 import * as foodStorage from '../food-storage.js';
@@ -19,15 +21,17 @@ router.get('/search', optionalAuth, async (req: Request, res: Response) => {
     }
 
     const local = req.user ? foodStorage.searchSavedFoods(getDb(), req.user.userId, query) : [];
-
-    // Let saved matches reach the caller without waiting for external services.
-    if (req.query.savedOnly === 'true') {
-      res.json({ foods: local, external: [] });
+    const external = req.query.savedOnly === 'true' ? [] : await externalFoodLookup.search(query);
+    if (req.user && req.query.includeLogFood === 'true') {
+      const userId = req.user.userId;
+      const matches = (text: string) => text.toLowerCase().includes(query.toLowerCase());
+      const entered = foodStorage.listEnteredFoods(getDb(), userId)
+        .filter(food => matches(food.name) || (food.brand && matches(food.brand)));
+      const recipes = listRecipes(getDb(), userId).filter(recipe => matches(recipe.name));
+      const ids = new Set(entered.map(food => food.id));
+      res.json({ entered, recipes, foods: local.filter(food => !ids.has(food.id)), external });
       return;
     }
-
-    const external = await externalFoodLookup.search(query);
-
     res.json({ foods: local, external });
   } catch (e) {
     console.error('Food search error:', e);
@@ -56,6 +60,11 @@ router.get('/barcode/:code', optionalAuth, async (req: Request, res: Response) =
       return;
     }
 
+    if (req.apiToken?.access === 'read') {
+      res.json({ food });
+      return;
+    }
+
     const result = foodStorage.cacheBarcodeFood(db, owner, food);
     res.json({ food: result.inserted ? { id: Number(result.id), ...food } : result.food });
   } catch (e) {
@@ -81,55 +90,37 @@ router.get('/entered', requireAuth, (req, res) => {
 });
 
 // Create custom food
-router.post('/', requireAuth, (req: Request, res: Response) => {
-  try {
-    const { name } = req.body;
-    if (!name) {
-      res.status(400).json({ error: 'Name is required' });
-      return;
-    }
-
-    const food = foodStorage.createCustomFood(getDb(), req.user!.userId, req.body);
-    res.json({ food });
-  } catch (e) {
-    console.error('Create food error:', e);
-    res.status(500).json({ error: 'Failed to create food' });
+router.post('/', requireAuth, trackingWrite('createFood', 'Failed to create food', req => {
+  const { name } = req.body;
+  if (!name) {
+    rejectWrite(400, 'Name is required');
   }
-});
+
+  const food = foodStorage.createCustomFood(getDb(), req.user!.userId, req.body);
+  return { food };
+}));
 
 // Update custom food
-router.put('/:id', requireAuth, (req: Request<{ id: string }>, res: Response) => {
-  try {
-    const food = foodStorage.updateFood(getDb(), req.user!.userId, req.params.id, req.body);
-    if (!food) {
-      res.status(404).json({ error: 'Food not found' });
-      return;
-    }
-    res.json({ food });
-  } catch (e) {
-    console.error('Update food error:', e);
-    res.status(500).json({ error: 'Failed to update food' });
+router.put('/:id', requireAuth, trackingWrite('editFood', 'Failed to update food', req => {
+  const food = foodStorage.updateFood(getDb(), req.user!.userId, req.params.id, req.body);
+  if (!food) {
+    rejectWrite(404, 'Food not found');
   }
-});
+  return { food };
+}));
 
 // Delete custom food
-router.delete('/:id', requireAuth, (req: Request<{ id: string }>, res: Response) => {
+router.delete('/:id', requireAuth, trackingWrite('deleteFood', 'Failed to delete food', req => {
   if (!foodStorage.deleteFood(getDb(), req.user!.userId, req.params.id)) {
-    res.status(404).json({ error: 'Food not found' });
-    return;
+    rejectWrite(404, 'Food not found');
   }
-  res.json({ success: true });
-});
+  return { success: true };
+}));
 
 // Save an external food result to local DB for logging
-router.post('/save-external', requireAuth, (req: Request, res: Response) => {
-  try {
-    const food = foodStorage.saveExternalFood(getDb(), req.user!.userId, req.body);
-    res.json({ food });
-  } catch (e) {
-    console.error('Save external food error:', e);
-    res.status(500).json({ error: 'Failed to save food' });
-  }
-});
+router.post('/save-external', requireAuth, trackingWrite('saveExternalFood', 'Failed to save food', req => {
+  const food = foodStorage.saveExternalFood(getDb(), req.user!.userId, req.body);
+  return { food };
+}));
 
 export default router;

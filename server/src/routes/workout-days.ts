@@ -1,19 +1,22 @@
-import { Router, Request, Response } from 'express';
+import { rejectWrite, trackingWrite } from '../middleware/tracking-write.js';
+import { Router } from 'express';
 import { getDb } from '../db.js';
 import { requireAuth } from '../middleware/auth.js';
 
 const router = Router();
 
-router.get('/:date', requireAuth, (req: Request, res: Response) => {
-  const db = getDb();
-  const row = db.prepare('SELECT 1 FROM workout_days WHERE user_id = ? AND date = ?')
-    .get(req.user!.userId, req.params.date);
-  res.json({ isWorkoutDay: !!row });
+export function isWorkoutDay(userId: number, date: string) {
+  return !!getDb().prepare('SELECT 1 FROM workout_days WHERE user_id = ? AND date = ?').get(userId, date);
+}
+
+router.get<{ date: string }>('/:date', requireAuth, (req, res) => {
+  res.json({ isWorkoutDay: isWorkoutDay(req.user!.userId, req.params.date) });
 });
 
-router.put('/:date', requireAuth, (req: Request, res: Response) => {
+router.put('/:date', requireAuth, trackingWrite('setWorkoutDay', 'Failed to update workout-days', req => {
   const db = getDb();
   const { isWorkoutDay } = req.body;
+  if (typeof isWorkoutDay !== 'boolean') rejectWrite(400, 'isWorkoutDay must be a boolean.');
   if (isWorkoutDay) {
     db.prepare('INSERT OR IGNORE INTO workout_days (user_id, date) VALUES (?, ?)')
       .run(req.user!.userId, req.params.date);
@@ -21,7 +24,7 @@ router.put('/:date', requireAuth, (req: Request, res: Response) => {
     db.prepare('DELETE FROM workout_days WHERE user_id = ? AND date = ?')
       .run(req.user!.userId, req.params.date);
   }
-  res.json({ isWorkoutDay: !!isWorkoutDay });
-});
+  return { isWorkoutDay: !!isWorkoutDay };
+}));
 
 export default router;

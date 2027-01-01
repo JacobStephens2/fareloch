@@ -1,3 +1,4 @@
+import { tokenSettings } from './token-settings';
 import { state } from '../state';
 import { setCleanup } from '../router';
 import { isGuestMode } from '../local-db';
@@ -52,7 +53,7 @@ export function settingsView() {
         <button id="logout-btn" class="btn btn-danger btn-block">Clear Data & Exit Guest Mode</button>
       </div>`
     : `<div class="settings-section">
-        <p class="logout-email">Signed in as <strong>${user.email}</strong></p>
+        <p class="logout-email">Signed in as <strong id="owner-email"></strong></p>
         <button id="logout-btn" class="btn btn-danger btn-block">Log Out</button>
       </div>`;
 
@@ -81,7 +82,7 @@ export function settingsView() {
           <form id="profile-form">
             <div class="form-group">
               <label for="s-name">First Name</label>
-              <input type="text" id="s-name" value="${user.firstName}" />
+              <input type="text" id="s-name" />
             </div>
             <div class="form-row">
               <div class="form-group">
@@ -165,6 +166,7 @@ export function settingsView() {
           </form>
         </div>
 
+        ${guest ? '' : tokenSettings}
         ${passwordSection}
         ${exportSection}
         ${logoutSection}
@@ -172,6 +174,9 @@ export function settingsView() {
     `,
     init: () => {
       const root = document.getElementById('app')!.querySelector<HTMLElement>('.page')!;
+      root.querySelector<HTMLInputElement>('#s-name')!.value = user.firstName;
+      const email = root.querySelector('#owner-email');
+      if (email) email.textContent = user.email;
       setCleanup(mountSettingsSession(root, guest));
     },
   };

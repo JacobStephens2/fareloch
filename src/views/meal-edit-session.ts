@@ -1,7 +1,7 @@
 import { meals } from '../api';
 import { createMountedLifetime } from '../mounted-lifetime';
 import type { MealLog } from '../types';
-import { macrosOf, roundMacros, scaleMacros } from '../../server/src/nutrition';
+import { loggedUnitMacros, macrosOf, roundMacros, scaleMacros } from '../../server/src/nutrition';
 
 // The editor owns view effects; accepted writes notify the captured date session
 // even after this editor has retired. Disposal itself never changes retained DOM.
@@ -18,13 +18,7 @@ export function mountMealEditSession(
   const linked = meal.food_id || meal.recipe_id;
   const scale = meal.unit_scale || 1;
   const storedMacros = macrosOf(meal);
-  // Preserve division before Unit scale multiplication, including tie rounding.
-  const perUnit = meal.servings ? {
-    calories: (meal.calories / meal.servings) * scale,
-    carbsG: (meal.carbs_g / meal.servings) * scale,
-    proteinG: (meal.protein_g / meal.servings) * scale,
-    fatG: (meal.fat_g / meal.servings) * scale,
-  } : storedMacros;
+  const perUnit = loggedUnitMacros(meal);
   const displayPerUnit = roundMacros(perUnit, 'display');
   const initialTotal = roundMacros(storedMacros, 'display');
   const mealTypeControl = `

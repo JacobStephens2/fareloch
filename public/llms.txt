@@ -1,0 +1,6 @@
+# Fareloch
+
+> Track nutrition, recipes, workout days, daily checks and measurements with an owner-issued API token.
+
+- [Agent guide](/agents.md) covers authentication, permissions, safe retries and workflows.
+- [OpenAPI 3.1](/api/openapi.json) describes the tracking endpoints and JSON fields.

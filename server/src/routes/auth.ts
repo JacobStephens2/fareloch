@@ -1,3 +1,4 @@
+import { rejectWrite, trackingWrite } from '../middleware/tracking-write.js';
 import { Router, Request, Response } from 'express';
 import type Database from 'better-sqlite3';
 import nodemailer from 'nodemailer';
@@ -9,6 +10,7 @@ import { getDb } from '../db.js';
 import {
   clearTokenCookie,
   presentedLoginToken,
+  ownerOnly,
   requireAuth,
   setTokenCookie,
   signToken,
@@ -63,6 +65,35 @@ export function createAuthRouter(deps: AuthRouterDeps = {}): Router {
     signToken,
   });
 
+  // Get current user
+  router.get('/me', requireAuth, (req: Request, res: Response) => {
+    const user = readProfile(resolveDb(), req.user!.userId);
+    if (!user) {
+      res.status(404).json({ error: 'User not found' });
+      return;
+    }
+    res.json({ user });
+  });
+
+  // Update profile
+  router.put('/me', requireAuth, trackingWrite('updateProfile', 'Update failed', req => {
+    const result = updateProfile(resolveDb(), req.user!.userId, req.body);
+    switch (result.kind) {
+      case 'invalid-waist':
+        rejectWrite(400, 'Waist ceiling must be a number between 20 and 60 inches');
+      case 'missing':
+        rejectWrite(500, 'Update failed');
+      case 'updated':
+        return { user: result.profile };
+      default:
+        assertNever(result);
+    }
+  }));
+
+  // Only the profile is part of delegated tracking. All other auth actions
+  // remain available to their existing login, password or email flows.
+  router.use(ownerOnly);
+
   // Register
   router.post('/register', async (req: Request, res: Response) => {
     try {
@@ -108,39 +139,6 @@ export function createAuthRouter(deps: AuthRouterDeps = {}): Router {
     } catch (e) {
       console.error('Login error:', e);
       res.status(500).json({ error: 'Login failed' });
-    }
-  });
-
-  // Get current user
-  router.get('/me', requireAuth, (req: Request, res: Response) => {
-    const user = readProfile(resolveDb(), req.user!.userId);
-    if (!user) {
-      res.status(404).json({ error: 'User not found' });
-      return;
-    }
-    res.json({ user });
-  });
-
-  // Update profile
-  router.put('/me', requireAuth, async (req: Request, res: Response) => {
-    try {
-      const result = updateProfile(resolveDb(), req.user!.userId, req.body);
-      switch (result.kind) {
-        case 'invalid-waist':
-          res.status(400).json({ error: 'Waist ceiling must be a number between 20 and 60 inches' });
-          return;
-        case 'missing':
-          res.status(500).json({ error: 'Update failed' });
-          return;
-        case 'updated':
-          res.json({ user: result.profile });
-          return;
-        default:
-          assertNever(result);
-      }
-    } catch (e) {
-      console.error('Update profile error:', e);
-      res.status(500).json({ error: 'Update failed' });
     }
   });
 
