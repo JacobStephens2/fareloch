@@ -52,7 +52,8 @@ try {
   assert.equal(response.status, 200);
   assert.deepEqual(await response.json(), { status: 'ok' });
   assert.doesNotMatch(output, /DeprecationWarning|\[DEP\d+\]/);
-  console.log(`PASS ${process.version}: compiled server starts, /api/health returns 200, no deprecation warnings`);
+  assert.doesNotMatch(output, /ERR_ERL_/);
+  console.log(`PASS ${process.version}: compiled server starts, /api/health returns 200, no deprecation or rate-limit warnings`);
 } finally {
   if (child) {
     child.kill('SIGKILL');

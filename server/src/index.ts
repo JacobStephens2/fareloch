@@ -22,7 +22,8 @@ if (!fs.existsSync(dataDir)) {
 
 const app = express();
 
-app.set('trust proxy', true);
+// Both Apache virtual hosts forward to this API over loopback.
+app.set('trust proxy', 'loopback');
 
 const allowedOrigins = new Set([
   'https://fareloch.app',
