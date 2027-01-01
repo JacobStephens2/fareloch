@@ -1,8 +1,9 @@
+/* Inter Latin variable, @fontsource-variable/inter 6.0.3. SIL OFL in /inter-license.txt. */
 @font-face {
   font-family: Inter;
   font-weight: 100 900;
   font-display: swap;
-  src: url('@fontsource-variable/inter/files/inter-latin-wght-normal.woff2') format('woff2');
+  src: url('./inter-latin.woff2') format('woff2');
 }
 
 :root {
