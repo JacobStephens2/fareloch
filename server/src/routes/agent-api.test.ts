@@ -79,18 +79,45 @@ async function grant(access: 'read' | 'write' = 'write', account = owner) {
   return result.data as { token: { id: number }; secret: string };
 }
 
+function runSkill(env: Record<string, string>, args: string[], input?: unknown) {
+  const script = fileURLToPath(new URL('../../../skills/fareloch/scripts/fareloch.mjs', import.meta.url));
+  return new Promise<{ stdout: string; stderr: string; code: number }>((resolve) => {
+    const child = execFile(process.execPath, [script, ...args], {
+      env: { FARELOCH_API_BASE: base, ...env },
+    }, (error, stdout, stderr) => {
+      resolve({ stdout, stderr, code: error ? 1 : 0 });
+    });
+    child.stdin!.end(JSON.stringify(input));
+  });
+}
+
+it('uses FARELOCH_API_TOKEN first and falls back to FARELOCH_TOKEN only when missing or empty', async () => {
+  const { secret: primary } = await grant('read');
+  const { secret: legacy } = await grant('read', other);
+  const profile = ['GET', '/auth/me'];
+  for (const [env, account] of [
+    [{ FARELOCH_API_TOKEN: primary }, 1],
+    [{ FARELOCH_TOKEN: legacy }, 2],
+    [{ FARELOCH_API_TOKEN: primary, FARELOCH_TOKEN: legacy }, 1],
+    [{ FARELOCH_API_TOKEN: '', FARELOCH_TOKEN: legacy }, 2],
+  ] as const) {
+    const result = await runSkill(env, profile);
+    expect(result.code).toBe(0);
+    expect(JSON.parse(result.stdout).user.id).toBe(account);
+  }
+  const rejected = await runSkill({ FARELOCH_API_TOKEN: 'invalid', FARELOCH_TOKEN: legacy }, profile);
+  expect(rejected.code).toBe(1);
+  expect(rejected.stderr).toContain('HTTP 401');
+  const missing = await runSkill({}, profile);
+  expect(missing.code).toBe(1);
+  expect(missing.stderr).toContain('FARELOCH_API_TOKEN');
+  expect(missing.stderr).toContain('FARELOCH_TOKEN');
+});
+
 it('runs the installable skill against a private recipe and safely retries lunch', async () => {
   const { secret } = await grant();
-  const script = fileURLToPath(new URL('../../../skills/fareloch/scripts/fareloch.mjs', import.meta.url));
   function run(args: string[], input?: unknown, token = secret) {
-    return new Promise<{ stdout: string; stderr: string; code: number }>((resolve) => {
-      const child = execFile(process.execPath, [script, ...args], {
-        env: { FARELOCH_API_BASE: base, FARELOCH_TOKEN: token },
-      }, (error, stdout, stderr) => {
-        resolve({ stdout, stderr, code: error ? 1 : 0 });
-      });
-      child.stdin!.end(JSON.stringify(input));
-    });
+    return runSkill({ FARELOCH_API_TOKEN: token }, args, input);
   }
   await call(secret, 'POST', '/recipes', {
     name: 'Salmon rice bowl', totalServings: 1, manualCalories: 640, manualProteinG: 38,

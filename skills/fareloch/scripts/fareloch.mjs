@@ -26,8 +26,8 @@ if (!base || (!local && base.protocol !== 'https:') || base.username || base.pas
 if (!/^\/(?:auth\/me|nutrition\/preview|(?:dashboard|foods|meals|recipes|weight|workout-days|daily-checks|phase-presets)(?:\/[\w-]+)*)(?:\?[^#\s]*)?$/.test(path)) {
   fail('Use a Fareloch tracking path relative to /api. URL-encode query values.');
 }
-const token = process.env.FARELOCH_TOKEN;
-if (!token) fail('Set FARELOCH_TOKEN in the agent secret store before using Fareloch.');
+const token = process.env.FARELOCH_API_TOKEN || process.env.FARELOCH_TOKEN;
+if (!token) fail('Set FARELOCH_API_TOKEN or FARELOCH_TOKEN in the agent secret store before using Fareloch.');
 
 const headers = { Authorization: 'Bearer ' + token };
 let body;

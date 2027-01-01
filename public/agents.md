@@ -10,11 +10,15 @@ The [Fareloch skill](https://github.com/JacobStephens2/fareloch/tree/main/skills
 npx skills add JacobStephens2/fareloch --skill fareloch
 ```
 
+For an existing installation, run `npx skills update fareloch` to pick up support for `FARELOCH_API_TOKEN`.
+
 Follow the token setup below. For a self-hosted deployment set `FARELOCH_API_BASE` to the owner's trusted HTTPS origin plus `/api`. Start by asking “How much protein do I have left today?” See the [sample day](/about/#demo) to try the workflow without account access.
 
 ## Connect once
 
-The owner opens **Settings → API tokens → Manage API tokens**, enters a name, selects access and a lifetime, and confirms their current password. The secret appears once. Store it as `FARELOCH_TOKEN` in the agent's secret store. Use a separate token for each agent.
+The owner opens **Settings → API tokens → Manage API tokens**, enters a name, selects access and a lifetime, and confirms their current password. The secret appears once. Store it as `FARELOCH_API_TOKEN` in the agent's secret store. Use a separate token for each agent.
+
+The skill and shell examples use `FARELOCH_TOKEN` only when `FARELOCH_API_TOKEN` is unset or empty. If both have values, `FARELOCH_API_TOKEN` selects the account.
 
 - **Read only** is the default. It covers the profile including email, tracking data, previews and full CSV exports.
 - **Read and write** adds creation, editing, copying, deletion and target changes. Check the owner's intent before deleting data, replacing a recipe or changing targets.
@@ -31,7 +35,7 @@ base=https://fareloch.app/api
 day=2027-01-01
 fareloch_get() {
   curl --fail-with-body --silent --show-error \
-    -H "Authorization: Bearer ${FARELOCH_TOKEN:?Set FARELOCH_TOKEN}" "$base$1"
+    -H "Authorization: Bearer ${FARELOCH_API_TOKEN:-${FARELOCH_TOKEN:?Set FARELOCH_API_TOKEN or FARELOCH_TOKEN}}" "$base$1"
 }
 fareloch_get "/dashboard/$day"
 ```
@@ -45,7 +49,7 @@ Use JSON with camelCase input fields. Many stored rows in responses use snake_ca
 ```bash
 fareloch_write() {
   curl --fail-with-body --silent --show-error -X "$1" \
-    -H "Authorization: Bearer ${FARELOCH_TOKEN:?Set FARELOCH_TOKEN}" \
+    -H "Authorization: Bearer ${FARELOCH_API_TOKEN:-${FARELOCH_TOKEN:?Set FARELOCH_API_TOKEN or FARELOCH_TOKEN}}" \
     -H 'Content-Type: application/json' -H "Idempotency-Key: $3" \
     --data "$4" "$base$2"
 }
