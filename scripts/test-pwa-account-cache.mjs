@@ -23,7 +23,7 @@ try {
   });
 
   let apiReachable = true;
-  const types = { '.html': 'text/html', '.js': 'application/javascript', '.css': 'text/css', '.svg': 'image/svg+xml', '.png': 'image/png', '.ico': 'image/x-icon', '.webmanifest': 'application/manifest+json' };
+  const types = { '.html': 'text/html', '.js': 'application/javascript', '.css': 'text/css', '.svg': 'image/svg+xml', '.png': 'image/png', '.ico': 'image/x-icon', '.webmanifest': 'application/manifest+json', '.woff2': 'font/woff2', '.webp': 'image/webp' };
   server = createServer(async (request, response) => {
     const pathname = new URL(request.url, 'http://localhost').pathname;
     if (pathname.startsWith('/api/')) {
@@ -72,6 +72,9 @@ try {
   // A controlled tab must still be able to leave the app shell for the public demo.
   await page.getByRole('link', { name: /Explore Fareloch/ }).click();
   await page.waitForURL(origin + '/about/');
+  assert.ok(await page.evaluate(async () => (await document.fonts.load('700 32px Inter')).length > 0),
+    'the public page must serve its bundled Inter font');
+  await page.locator('figure img').evaluate(image => image.decode());
   await page.locator('#lunch').click();
   await page.locator('#protein').click();
   assert.match(await page.locator('#reply').innerText(), /48 g of protein/);
