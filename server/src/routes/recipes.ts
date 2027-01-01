@@ -1,9 +1,18 @@
+import { findVisibleFoodId } from '../food-storage.js';
+import { rejectWrite, trackingWrite } from '../middleware/tracking-write.js';
 import { Router, Request, Response } from 'express';
 import { getDb } from '../db.js';
 import { requireAuth } from '../middleware/auth.js';
 import { listRecipes, getRecipeDetail, createRecipe, updateRecipe, copyRecipe, deleteRecipe } from '../signed-in-recipe.js';
 
 const router = Router();
+
+function checkIngredients(req: Request) {
+  if (req.apiToken && req.body.ingredients?.some((item: { foodId: number }) =>
+    !findVisibleFoodId(getDb(), item.foodId, req.user!.userId))) {
+    rejectWrite(404, 'Ingredient food not found.');
+  }
+}
 
 // Get all recipes for user
 router.get('/', requireAuth, (req: Request, res: Response) => {
@@ -23,63 +32,46 @@ router.get('/:id', requireAuth, (req: Request<{ id: string }>, res: Response) =>
 });
 
 // Create recipe
-router.post('/', requireAuth, (req: Request, res: Response) => {
-  try {
-    const { name } = req.body;
-    if (!name) {
-      res.status(400).json({ error: 'Name is required' });
-      return;
-    }
-
-    const { summary, ...recipe } = createRecipe(getDb(), req.user!.userId, req.body, req.query.includeSummary === 'true');
-    res.json({ recipe, summary });
-  } catch (e) {
-    console.error('Create recipe error:', e);
-    res.status(500).json({ error: 'Failed to create recipe' });
+router.post('/', requireAuth, trackingWrite('createRecipe', 'Failed to create recipe', req => {
+  const { name } = req.body;
+  if (!name) {
+    rejectWrite(400, 'Name is required');
   }
-});
+
+  checkIngredients(req);
+  const { summary, ...recipe } = createRecipe(getDb(), req.user!.userId, req.body, req.query.includeSummary === 'true');
+  return { recipe, summary };
+}));
 
 // Update recipe
-router.put('/:id', requireAuth, (req: Request<{ id: string }>, res: Response) => {
-  try {
-    const saved = updateRecipe(getDb(), req.user!.userId, req.params.id, req.body, req.query.includeSummary === 'true');
-    if (!saved.saved) {
-      res.status(404).json({ error: 'Recipe not found' });
-      return;
-    }
-
-    res.json({ success: true, summary: saved.summary });
-  } catch (e) {
-    console.error('Update recipe error:', e);
-    res.status(500).json({ error: 'Failed to update recipe' });
+router.put('/:id', requireAuth, trackingWrite('editRecipe', 'Failed to update recipe', req => {
+  checkIngredients(req);
+  const saved = updateRecipe(getDb(), req.user!.userId, req.params.id, req.body, req.query.includeSummary === 'true');
+  if (!saved.saved) {
+    rejectWrite(404, 'Recipe not found');
   }
-});
+
+  return { success: true, summary: saved.summary };
+}));
 
 // Copy recipe
-router.post('/:id/copy', requireAuth, (req: Request<{ id: string }>, res: Response) => {
-  try {
-    const saved = copyRecipe(getDb(), req.user!.userId, req.params.id, req.query.includeSummary === 'true');
-    if (!saved) {
-      res.status(404).json({ error: 'Recipe not found' });
-      return;
-    }
-
-    const { summary, ...recipe } = saved;
-    res.json({ recipe, summary });
-  } catch (e) {
-    console.error('Copy recipe error:', e);
-    res.status(500).json({ error: 'Failed to copy recipe' });
+router.post('/:id/copy', requireAuth, trackingWrite('duplicateRecipe', 'Failed to copy recipe', req => {
+  const saved = copyRecipe(getDb(), req.user!.userId, req.params.id, req.query.includeSummary === 'true');
+  if (!saved) {
+    rejectWrite(404, 'Recipe not found');
   }
-});
+
+  const { summary, ...recipe } = saved;
+  return { recipe, summary };
+}));
 
 // Delete recipe
-router.delete('/:id', requireAuth, (req: Request<{ id: string }>, res: Response) => {
+router.delete('/:id', requireAuth, trackingWrite('deleteRecipe', 'Failed to delete recipe', req => {
   const userId = req.user!.userId;
   if (!deleteRecipe(getDb(), userId, req.params.id)) {
-    res.status(404).json({ error: 'Recipe not found' });
-    return;
+    rejectWrite(404, 'Recipe not found');
   }
-  res.json({ success: true, userId: req.query.includeSummary === 'true' ? userId : undefined });
-});
+  return { success: true, userId: req.query.includeSummary === 'true' ? userId : undefined };
+}));
 
 export default router;

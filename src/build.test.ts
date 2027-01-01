@@ -54,7 +54,10 @@ it('builds web PWA and native assets without the test runner installed', async (
       }),
     });
     const caches = (path: string) => matchesApiCache.some(match => match({ url: new URL(path, 'https://fareloch.test') }));
-    for (const path of ['/api/foods/barcode/012345678905', '/api/foods/recent', '/api/foods/search?q=oats', '/api/meals/2026-11-04', '/api/auth/me']) {
+    for (const path of [
+      '/api/foods/barcode/012345678905', '/api/foods/recent', '/api/foods/search?q=oats',
+      '/api/meals/2026-11-04', '/api/auth/me', '/api/tokens', '/api/dashboard/2026-11-26', '/api/phase-presets',
+    ]) {
       expect(caches(path), path).toBe(false);
     }
 

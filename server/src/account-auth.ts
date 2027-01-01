@@ -399,14 +399,17 @@ export function createAccountAuth(deps: AccountAuthDeps): AccountAuth {
     }
 
     const hash = await bcrypt.hash(newPassword, bcryptRounds);
-    const updated = db.prepare(
-      'UPDATE users SET password_hash = ?, token_version = token_version + 1 WHERE id = ? AND password_hash = ?'
-    ).run(hash, userId, user.password_hash);
-    if (updated.changes === 1) {
-      return { kind: 'changed' };
-    }
-    const stillThere = db.prepare('SELECT id FROM users WHERE id = ?').get(userId);
-    return stillThere ? { kind: 'incorrect-password' } : { kind: 'user-not-found' };
+    return db.transaction((): ChangePasswordResult => {
+      const updated = db.prepare(
+        'UPDATE users SET password_hash = ?, token_version = token_version + 1 WHERE id = ? AND password_hash = ?'
+      ).run(hash, userId, user.password_hash);
+      if (updated.changes === 1) {
+        db.prepare('DELETE FROM api_tokens WHERE user_id = ?').run(userId);
+        return { kind: 'changed' };
+      }
+      const stillThere = db.prepare('SELECT id FROM users WHERE id = ?').get(userId);
+      return stillThere ? { kind: 'incorrect-password' } : { kind: 'user-not-found' };
+    }).immediate();
   }
 
   function verifyEmail(input: unknown): VerifyEmailResult {
@@ -540,6 +543,7 @@ export function createAccountAuth(deps: AccountAuthDeps): AccountAuth {
       if (updated.changes !== 1) {
         throw new Error('User not found');
       }
+      db.prepare('DELETE FROM api_tokens WHERE user_id = ?').run(record.user_id);
       return { kind: 'reset' };
     }).immediate();
   }

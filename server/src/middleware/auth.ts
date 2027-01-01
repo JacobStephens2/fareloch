@@ -1,4 +1,5 @@
 import { Request, Response, NextFunction } from 'express';
+import { acceptApiToken, tokenPrefix, type ApiCaller } from '../api-tokens.js';
 import jwt from 'jsonwebtoken';
 import { accountAcceptsLoginToken } from '../account-auth.js';
 import { getDb } from '../db.js';
@@ -13,7 +14,9 @@ export interface AuthPayload {
 declare global {
   namespace Express {
     interface Request {
-      user?: AuthPayload;
+      user?: { userId: number };
+      login?: AuthPayload;
+      apiToken?: ApiCaller;
     }
   }
 }
@@ -51,12 +54,21 @@ export function clearTokenCookie(res: Response) {
   });
 }
 
+function bearer(req: Request) {
+  return /^Bearer +(.+)$/i.exec(req.headers.authorization ?? '')?.[1];
+}
+
 function extractToken(req: Request): string | undefined {
-  const header = req.headers.authorization;
-  if (header && header.startsWith('Bearer ')) {
-    return header.slice(7);
+  // Never fall back to a different account's cookie for an explicit credential.
+  return req.headers.authorization === undefined ? req.cookies?.token : bearer(req);
+}
+
+export function ownerOnly(req: Request, res: Response, next: NextFunction) {
+  if (bearer(req)?.startsWith(tokenPrefix)) {
+    res.status(403).json({ error: 'API tokens cannot manage account security.' });
+    return;
   }
-  return req.cookies?.token;
+  next();
 }
 
 function isLoginPayload(payload: Partial<AuthPayload>): payload is AuthPayload {
@@ -88,26 +100,43 @@ export function presentedLoginToken(req: Request): AuthPayload | undefined {
   return token ? verifiedLoginToken(token) : undefined;
 }
 
-export function optionalAuth(req: Request, res: Response, next: NextFunction) {
+function authenticate(req: Request, res: Response, next: NextFunction, mode: 'required' | 'optional' | 'preview') {
   const token = extractToken(req);
-  if (token) {
-    const payload = acceptedLoginToken(token);
-    if (payload) req.user = payload;
+  if (req.headers.authorization && token?.startsWith(tokenPrefix)) {
+    res.set('Cache-Control', 'private, no-store');
+    const caller = acceptApiToken(getDb(), token);
+    if (!caller) {
+      res.status(401).json({ error: 'Invalid or expired token' });
+      return;
+    }
+    if (caller.access === 'read' && mode !== 'preview' && !['GET', 'HEAD'].includes(req.method)) {
+      res.status(403).json({ error: 'Read/write API token required.' });
+      return;
+    }
+    req.apiToken = caller;
+    req.user = caller;
+  } else {
+    const login = token && acceptedLoginToken(token);
+    if (login) {
+      req.login = login;
+      req.user = login;
+    } else if (mode !== 'optional') {
+      res.status(401).json({ error: token ? 'Invalid or expired token' : 'Not authenticated' });
+      return;
+    }
   }
   next();
 }
 
+export function optionalAuth(req: Request, res: Response, next: NextFunction) {
+  authenticate(req, res, next, 'optional');
+}
+
 export function requireAuth(req: Request, res: Response, next: NextFunction) {
-  const token = extractToken(req);
-  if (!token) {
-    res.status(401).json({ error: 'Not authenticated' });
-    return;
-  }
-  const payload = acceptedLoginToken(token);
-  if (!payload) {
-    res.status(401).json({ error: 'Invalid or expired token' });
-    return;
-  }
-  req.user = payload;
-  next();
+  authenticate(req, res, next, 'required');
+}
+
+// A read-only calculation accepts a JSON draft too large for a query string.
+export function requirePreviewAuth(req: Request, res: Response, next: NextFunction) {
+  authenticate(req, res, next, 'preview');
 }

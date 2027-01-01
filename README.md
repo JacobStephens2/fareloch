@@ -24,6 +24,12 @@ See [FARELOCH-NAME.md](./FARELOCH-NAME.md) for the rename decision record.
 - **Email/password auth** — with email verification and password reset
 - **PWA** — installable, service worker for fast loading, TWA-ready for Google Play
 
+## Agent API
+
+Sign in and open **Settings → API tokens → Manage API tokens**. Give each agent a separate name and choose read-only or read/write access. Confirm your password, then copy the one-time secret into the agent's secret store. Settings lists expiration and last use and lets you revoke a token.
+
+Start with the [agent guide](public/agents.md) or [app and API coverage](docs/api-coverage.md). Each deployment serves the guide at `/agents.md` and the OpenAPI 3.1 contract at `/api/openapi.json`. Agents send an HTTP Bearer token and can use an `Idempotency-Key` to safely retry changes for 24 hours. See the [delegation decision](docs/adr/0003-delegated-account-access.md) for the account security boundary.
+
 ## Tech Stack
 
 - **Frontend:** TypeScript, Vite, Chart.js, html5-qrcode, vite-plugin-pwa

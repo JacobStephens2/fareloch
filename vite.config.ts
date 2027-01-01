@@ -38,6 +38,7 @@ export default defineConfig(({ mode }) => ({
         clientsClaim: true,
         globPatterns: ['**/*.{js,css,html,png,svg,woff2}'],
         navigateFallback: '/index.html',
+        navigateFallbackDenylist: [/^\/api\//, /^\/agents\.md(?:\?|$)/],
         // No runtime caching for /api/: every API read carries the caller's login, and
         // a shared cache would serve one account's data to the next.
       },

@@ -1,3 +1,4 @@
+import { caloriesFromMacros } from './nutrition.js';
 import type Database from 'better-sqlite3';
 import type { ExternalBarcodeCandidate, ExternalFoodCandidate } from './external-food-lookup.js';
 
@@ -132,6 +133,7 @@ export function createCustomFood(db: Database.Database, userId: number, input: F
       ...foodValuesWithDefaults(input),
       user_id: userId,
       name: input.name,
+      calories: input.calories ?? caloriesFromMacros(input.carbsG ?? 0, input.proteinG ?? 0, input.fatG ?? 0),
       source: 'manual',
       source_id: null,
       measures: null,
@@ -233,6 +235,12 @@ export function foodVisibleToCaller(alias: 'f' | '' = ''): string {
 
 function parseFoodId(foodId: unknown): number | null {
   return foodId == null || foodId === '' ? null : Number(foodId);
+}
+
+export function getVisibleFood(db: Database.Database, userId: number, id: number) {
+  return db.prepare<[number, number], StoredFood>(
+    `SELECT * FROM foods WHERE id = ? AND ${foodVisibleToCaller()}`
+  ).get(id, userId);
 }
 
 function isFoodVisible(db: Database.Database, id: number, userId: number): boolean {

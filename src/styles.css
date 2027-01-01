@@ -1662,3 +1662,32 @@ html.dark .weight-entry + .weight-entry {
 
 html.dark .meal-item { background: var(--surface-card); }
 html.dark .meal-item-swipe-bg { background: var(--danger); }
+
+#api-tokens p, #token-list, #token-status {
+  font-size: 0.875rem;
+  line-height: 1.5;
+  color: var(--text-secondary);
+  margin-bottom: 12px;
+}
+#api-tokens a { color: var(--primary); }
+#token-panel { margin-top: 16px; }
+#token-panel [hidden] { display: none; }
+#token-panel .form-row > * { flex: 1; min-width: 0; }
+#token-status:not(:empty) { margin-top: 12px; }
+#token-status:empty { margin: 0; }
+#token-secret { font-family: monospace; overflow-wrap: anywhere; resize: vertical; }
+.token-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 12px 0;
+  border-bottom: 1px solid var(--outline-variant);
+}
+.token-row div { min-width: 0; overflow-wrap: anywhere; }
+.token-row small { display: block; }
+
+@media (max-width: 379px) {
+  #token-form .form-row { display: block; }
+  #token-panel .form-row > button { padding-inline: 8px; }
+}

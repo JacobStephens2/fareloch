@@ -1,3 +1,6 @@
+import { findVisibleFoodId } from '../food-storage.js';
+import { getRecipeDetail } from '../signed-in-recipe.js';
+import { rejectWrite, trackingWrite } from '../middleware/tracking-write.js';
 import { Router, Request, Response } from 'express';
 import { getDb } from '../db.js';
 import { requireAuth } from '../middleware/auth.js';
@@ -18,69 +21,54 @@ router.get<{ startDate: string; endDate: string }>('/totals/:startDate/:endDate'
 });
 
 // Log a meal
-router.post('/', requireAuth, (req: Request, res: Response) => {
-  try {
-    const db = getDb();
-    const { date, mealType, foodId, recipeId, calories } = req.body;
+router.post('/', requireAuth, trackingWrite('logMeal', 'Failed to log meal', req => {
+  const db = getDb();
+  const { date, mealType, foodId, recipeId, calories } = req.body;
 
-    if (!date || !mealType) {
-      res.status(400).json({ error: 'Date and meal type are required' });
-      return;
-    }
-    if (!foodId && !recipeId && calories === undefined) {
-      res.status(400).json({ error: 'A food, recipe, or manual macros are required' });
-      return;
-    }
-
-    const meal = logMeal(db, req.user!.userId, req.body);
-    res.json({ meal });
-  } catch (e) {
-    console.error('Log meal error:', e);
-    res.status(500).json({ error: 'Failed to log meal' });
+  if (!date || !mealType) {
+    rejectWrite(400, 'Date and meal type are required');
   }
-});
+  if (!foodId && !recipeId && calories === undefined) {
+    rejectWrite(400, 'A food, recipe, or manual macros are required');
+  }
+
+  if (req.apiToken) {
+    if (foodId && recipeId) rejectWrite(400, 'Choose one food or recipe.');
+    if (foodId && !findVisibleFoodId(db, foodId, req.user!.userId)) rejectWrite(404, 'Food not found.');
+    if (recipeId && !getRecipeDetail(db, req.user!.userId, recipeId)) rejectWrite(404, 'Recipe not found.');
+  }
+  const meal = logMeal(db, req.user!.userId, req.body);
+  return { meal };
+}));
 
 // Update a meal log
-router.put<{ id: string }>('/:id', requireAuth, (req, res) => {
-  try {
-    const meal = editMeal(getDb(), req.user!.userId, req.params.id, req.body);
-    if (meal === null) {
-      res.status(404).json({ error: 'Meal log not found' });
-      return;
-    }
-    res.json({ meal });
-  } catch (e) {
-    console.error('Update meal error:', e);
-    res.status(500).json({ error: 'Failed to update meal' });
+router.put('/:id', requireAuth, trackingWrite('editMeal', 'Failed to update meal', req => {
+  const meal = editMeal(getDb(), req.user!.userId, req.params.id, req.body);
+  if (meal === null) {
+    rejectWrite(404, 'Meal log not found');
   }
-});
+  return { meal };
+}, 'Update meal error:'));
 
 // Delete a meal log
-router.delete<{ id: string }>('/:id', requireAuth, (req, res) => {
+router.delete('/:id', requireAuth, trackingWrite('deleteMeal', 'Failed to delete meal', req => {
   if (!removeMeal(getDb(), req.user!.userId, req.params.id)) {
-    res.status(404).json({ error: 'Meal log not found' });
-    return;
+    rejectWrite(404, 'Meal log not found');
   }
-  res.json({ success: true });
-});
+  return { success: true };
+}));
 
 // Quick log (manual entry without food reference)
-router.post('/quick', requireAuth, (req: Request, res: Response) => {
-  try {
-    const db = getDb();
-    const { date, mealType } = req.body;
-    if (!date || !mealType) {
-      res.status(400).json({ error: 'Date and meal type are required' });
-      return;
-    }
-
-    const meal = quickAddMeal(db, req.user!.userId, req.body);
-    res.json({ meal });
-  } catch (e) {
-    console.error('Quick log error:', e);
-    res.status(500).json({ error: 'Failed to log meal' });
+router.post('/quick', requireAuth, trackingWrite('quickAdd', 'Failed to log meal', req => {
+  const db = getDb();
+  const { date, mealType } = req.body;
+  if (!date || !mealType) {
+    rejectWrite(400, 'Date and meal type are required');
   }
-});
+
+  const meal = quickAddMeal(db, req.user!.userId, req.body);
+  return { meal };
+}));
 
 // Export meals as CSV
 router.get('/export/csv', requireAuth, (req: Request, res: Response) => {
@@ -99,26 +87,19 @@ router.get('/export/csv', requireAuth, (req: Request, res: Response) => {
 });
 
 // Copy all meals from one date to another
-router.post('/copy', requireAuth, (req: Request, res: Response) => {
-  try {
-    const db = getDb();
-    const { fromDate, toDate } = req.body;
-    if (!fromDate || !toDate) {
-      res.status(400).json({ error: 'fromDate and toDate are required' });
-      return;
-    }
-
-    const copied = copyMeals(db, req.user!.userId, fromDate, toDate);
-    if (copied === null) {
-      res.status(404).json({ error: 'No meals found on that date' });
-      return;
-    }
-
-    res.json({ copied });
-  } catch (e) {
-    console.error('Copy meals error:', e);
-    res.status(500).json({ error: 'Failed to copy meals' });
+router.post('/copy', requireAuth, trackingWrite('copyDay', 'Failed to copy meals', req => {
+  const db = getDb();
+  const { fromDate, toDate } = req.body;
+  if (!fromDate || !toDate) {
+    rejectWrite(400, 'fromDate and toDate are required');
   }
-});
+
+  const copied = copyMeals(db, req.user!.userId, fromDate, toDate);
+  if (copied === null) {
+    rejectWrite(404, 'No meals found on that date');
+  }
+
+  return { copied };
+}));
 
 export default router;

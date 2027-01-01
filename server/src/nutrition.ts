@@ -119,8 +119,8 @@ export function caloriesFromMacros(carbsG: number, proteinG: number, fatG: numbe
 
 export type NutritionPhase = 'lean-gain' | 'maintenance' | 'mini-cut';
 
-export function phaseTargetPresets(weightLbs: number, phase: NutritionPhase): { rest: Macros; workout: Macros } {
-  const weight = Number.isFinite(weightLbs) && weightLbs > 0 ? weightLbs : 160;
+export function phaseTargetPresets(weightLbs: number | null, phase: NutritionPhase): { rest: Macros; workout: Macros } {
+  const weight = weightLbs != null && Number.isFinite(weightLbs) && weightLbs > 0 ? weightLbs : 160;
   const formula = {
     'lean-gain': { caloriesPerLb: 16.25, proteinPerLb: 1, fatPerLb: 0.5, workoutCalories: 300 },
     maintenance: { caloriesPerLb: 15, proteinPerLb: 0.97, fatPerLb: 0.48, workoutCalories: 300 },
@@ -135,4 +135,57 @@ export function phaseTargetPresets(weightLbs: number, phase: NutritionPhase): { 
     return { calories: caloriesFromMacros(carbsG, proteinG, fatG), carbsG, proteinG, fatG };
   };
   return { rest: targets(restCalories), workout: targets(restCalories + formula.workoutCalories) };
+}
+
+interface TargetProfile {
+  targetCalories: number | null;
+  targetCarbsG: number | null;
+  targetProteinG: number | null;
+  targetFatG: number | null;
+  workoutTargetCalories: number | null;
+  workoutTargetCarbsG: number | null;
+  workoutTargetProteinG: number | null;
+  workoutTargetFatG: number | null;
+}
+
+export function dashboardTargets(user: TargetProfile | null, workout: boolean): Macros {
+  if (workout && user) {
+    return {
+      calories: user.workoutTargetCalories || user.targetCalories || 2890,
+      carbsG: user.workoutTargetCarbsG || user.targetCarbsG || 380,
+      proteinG: user.workoutTargetProteinG || user.targetProteinG || 170,
+      fatG: user.workoutTargetFatG || user.targetFatG || 80,
+    };
+  }
+  return {
+    calories: user?.targetCalories || 2590,
+    carbsG: user?.targetCarbsG || 340,
+    proteinG: user?.targetProteinG || 150,
+    fatG: user?.targetFatG || 70,
+  };
+}
+
+export function mealTargets(daily: Macros): Macros {
+  return {
+    calories: daily.calories / 4, carbsG: Math.round(daily.carbsG / 4),
+    proteinG: daily.proteinG / 4, fatG: Math.round(daily.fatG / 4),
+  };
+}
+
+export function totalMacros(rows: readonly MacroRow[]): Macros {
+  return rows.reduce<Macros>((total, row) => addMacros(total, macrosOf(row)),
+    { calories: 0, carbsG: 0, proteinG: 0, fatG: 0 });
+}
+
+// Divide before applying the household measure so ties round as in the meal editor.
+export function loggedUnitMacros(row: MacroRow & { servings: number; unit_scale?: number | null }): Macros {
+  const m = macrosOf(row);
+  if (!row.servings) return m;
+  const scale = row.unit_scale || 1;
+  return {
+    calories: m.calories / row.servings * scale,
+    carbsG: m.carbsG / row.servings * scale,
+    proteinG: m.proteinG / row.servings * scale,
+    fatG: m.fatG / row.servings * scale,
+  };
 }

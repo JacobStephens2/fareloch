@@ -5,13 +5,8 @@ import path from 'path';
 import fs from 'fs';
 import { fileURLToPath } from 'url';
 import { getDb } from './db.js';
-import authRoutes from './routes/auth.js';
-import foodRoutes from './routes/foods.js';
-import mealRoutes from './routes/meals.js';
-import recipeRoutes from './routes/recipes.js';
-import weightRoutes from './routes/weight.js';
-import workoutDayRoutes from './routes/workout-days.js';
-import dailyCheckRoutes from './routes/daily-checks.js';
+import { expireWriteResults } from './middleware/tracking-write.js';
+import api from './routes/index.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const PORT = parseInt(process.env.PORT || '3457');
@@ -42,7 +37,7 @@ app.use((req, res, next) => {
     res.setHeader('Access-Control-Allow-Origin', origin);
     res.setHeader('Vary', 'Origin');
     res.setHeader('Access-Control-Allow-Credentials', 'true');
-    res.setHeader('Access-Control-Allow-Headers', 'Content-Type, Authorization');
+    res.setHeader('Access-Control-Allow-Headers', 'Content-Type, Authorization, Idempotency-Key');
     res.setHeader('Access-Control-Allow-Methods', 'GET, POST, PUT, DELETE, OPTIONS');
   }
   if (req.method === 'OPTIONS') {
@@ -68,27 +63,18 @@ const apiLimiter = rateLimit({
   message: { error: 'Too many requests, try again later' },
 });
 
+app.post('/api/tokens', authLimiter);
 app.use('/api/auth/login', authLimiter);
 app.use('/api/auth/register', authLimiter);
 app.use('/api/auth/forgot-password', authLimiter);
 app.use('/api', apiLimiter);
 
-// API routes
-app.use('/api/auth', authRoutes);
-app.use('/api/foods', foodRoutes);
-app.use('/api/meals', mealRoutes);
-app.use('/api/recipes', recipeRoutes);
-app.use('/api/weight', weightRoutes);
-app.use('/api/workout-days', workoutDayRoutes);
-app.use('/api/daily-checks', dailyCheckRoutes);
-
-// Health check
-app.get('/api/health', (_req, res) => {
-  res.json({ status: 'ok' });
-});
+app.use('/api', api);
 
 // Initialize database
 getDb();
+expireWriteResults();
+setInterval(expireWriteResults, 60 * 60 * 1000).unref();
 
 app.listen(PORT, () => {
   console.log(`Fareloch API running on port ${PORT}`);
