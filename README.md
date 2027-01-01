@@ -34,8 +34,10 @@ Install the [Fareloch skill](skills/fareloch/SKILL.md) in your project with Node
 npx skills add JacobStephens2/fareloch --skill fareloch
 ```
 
+For an existing installation, run `npx skills update fareloch` to pick up support for `FARELOCH_API_TOKEN`.
+
 1. Sign in and open **Settings → API tokens → Manage API tokens**. Give each agent a separate name and expiration. Read-only includes your profile, health data and exports. Choose read/write to allow changes, including deletions.
-2. Confirm your password. Store the one-time secret as `FARELOCH_TOKEN` in the agent's secret store. Keep it out of prompts and source files. For self-hosting, set `FARELOCH_API_BASE` to your trusted HTTPS origin followed by `/api`.
+2. Confirm your password. Store the one-time secret as `FARELOCH_API_TOKEN` in the agent's secret store. The skill uses the older `FARELOCH_TOKEN` only if `FARELOCH_API_TOKEN` is unset or empty. Keep the token out of prompts and source files. For self-hosting, set `FARELOCH_API_BASE` to your trusted HTTPS origin followed by `/api`.
 3. Ask “How much protein do I have left today?” With write access, try “Log one serving of my saved salmon bowl for lunch.” Check last use or revoke access in Settings.
 
 Agents can also use HTTP directly. See the [agent guide](https://fareloch.app/agents.md), [OpenAPI 3.1 contract](https://fareloch.app/api/openapi.json) and [app and API coverage](docs/api-coverage.md). Each deployment serves the guide at `/agents.md` and the contract at `/api/openapi.json`. Agents send an HTTP Bearer token and can use an `Idempotency-Key` to safely retry changes for 24 hours. See the [delegation decision](docs/adr/0003-delegated-account-access.md) for the account security boundary.
