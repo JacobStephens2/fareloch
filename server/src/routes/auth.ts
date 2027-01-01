@@ -22,7 +22,7 @@ export interface AuthRouterDeps {
   sendMail?: SendMail;
 }
 
-function createLazyMailSender(): SendMail {
+export function createLazyMailSender(): SendMail {
   let transport: nodemailer.Transporter | undefined;
   return async (message) => {
     if (!transport) {

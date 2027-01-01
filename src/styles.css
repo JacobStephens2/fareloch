@@ -1691,3 +1691,61 @@ html.dark .meal-item-swipe-bg { background: var(--danger); }
   #token-form .form-row { display: block; }
   #token-panel .form-row > button { padding-inline: 8px; }
 }
+
+/* Food photo capture and review */
+.meal-actions, .photo-actions { display: flex; align-items: center; gap: 8px; }
+.search-bar input { min-width: 0; }
+.meal-actions .photo-button { margin-top: 10px; }
+.btn-icon.photo-button {
+  flex: 0 0 44px; height: 44px; border-radius: 13px; color: var(--primary);
+  background: rgba(16,185,129,.12);
+}
+.photo-log {
+  width: min(100%, 560px); max-width: 100%; max-height: calc(94dvh - var(--safe-top));
+  border: none; border-radius: 22px; color: var(--text); background: var(--surface-card);
+  margin: auto; padding: 0 20px; overscroll-behavior: contain;
+}
+.photo-log::backdrop { background: rgba(12,25,33,.55); }
+body:has(.photo-log[open]) { overflow: hidden; }
+.photo-log [hidden] { display: none; }
+.photo-log header {
+  display: flex; align-items: center; justify-content: space-between; position: sticky;
+  top: 0; padding: 16px 0 12px; background: var(--surface-card); z-index: 1;
+}
+.photo-log header small { color: var(--primary); font-weight: 700; }
+#photo-reference { margin-left: auto; border: none; background: transparent; cursor: pointer; }
+#photo-reference img { display: block; width: 58px; height: 46px; object-fit: cover; border-radius: 9px; }
+.photo-log h2 { font-size: 22px; line-height: 1.2; }
+.photo-log fieldset { border: none; min-width: 0; scroll-margin-top: 90px; }
+.photo-log form { padding-bottom: calc(18px + var(--safe-bottom)); }
+.photo-preview { display: block; width: 100%; max-height: 30dvh; object-fit: contain; border-radius: 12px; background: var(--surface-low); }
+.photo-actions:not(:empty) { margin: 10px 0; }
+.photo-actions .btn { flex: 1; padding: 12px 6px; }
+.photo-log .photo-help { color: var(--text-secondary); font-size: 13px; margin-bottom: 12px; }
+.photo-log a { text-decoration: underline; }
+.photo-log label { display: block; font-size: 13px; font-weight: 600; color: var(--text-secondary); min-width: 0; }
+.photo-log input, .photo-log textarea {
+  border: 1px solid var(--outline-variant); border-radius: 10px; background: var(--surface-card);
+  color: var(--text); padding: 9px; width: 100%; min-width: 0; margin-top: 4px; font-size: 16px;
+}
+.photo-log textarea { resize: vertical; margin-bottom: 8px; }
+#photo-status:not(:empty) { margin: 14px 0; padding: 10px; background: var(--surface-low); border-radius: 10px; scroll-margin-top: 92px; }
+#photo-review { margin-top: 22px; }
+#analyze:not(:disabled) { background: var(--primary); color: white; }
+#photo-review:not([hidden]) { padding-top: 6px; }
+.photo-item { background: var(--surface-low); border-radius: 16px; padding: 12px; margin-bottom: 12px; }
+.photo-name, .photo-portion, .photo-nutrients { display: grid; gap: 8px; }
+.photo-name { grid-template-columns: 1fr auto; align-items: center; }
+.photo-name input { font-weight: 650; margin: 0; }
+.photo-portion { grid-template-columns: 1fr 1fr; margin: 10px 0; }
+.photo-nutrients { grid-template-columns: repeat(4, 1fr); }
+.photo-nutrients label { font-size: 12px; }
+.photo-nutrients input { padding-inline: 6px; appearance: textfield; }
+.photo-nutrients input::-webkit-inner-spin-button { appearance: none; }
+.photo-log footer { position: sticky; bottom: 0; padding: 12px 0 calc(10px + var(--safe-bottom)); background: var(--surface-card); }
+.photo-log output { font-weight: 600; display: block; margin-bottom: 10px; font-size: 13px; text-align: center; }
+@media (max-width: 560px) {
+  .photo-log { margin: auto 0 0; border-radius: 22px 22px 0 0; padding: 0 14px; }
+  .photo-log footer { padding-bottom: calc(14px + var(--safe-bottom)); }
+}
+@media (max-width: 370px) { .photo-nutrients { grid-template-columns: repeat(2, 1fr); } }

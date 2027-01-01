@@ -1,4 +1,5 @@
 import Database from 'better-sqlite3';
+import { photoSchema } from './photo-schema.js';
 import path from 'path';
 import { fileURLToPath } from 'url';
 
@@ -172,6 +173,7 @@ function initSchema() {
     );
 
     ${weightLogsSchema}
+    ${photoSchema}
 
     CREATE INDEX IF NOT EXISTS idx_meal_logs_user_date ON meal_logs(user_id, date);
     CREATE INDEX IF NOT EXISTS idx_weight_logs_user_date ON weight_logs(user_id, date);

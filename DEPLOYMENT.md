@@ -120,7 +120,54 @@ npx tsc
 sudo systemctl restart macros-api
 ```
 
-### Release (version bump + Android build + GitHub release)
+## Photo logging and administration
+
+Photo logging uses the existing Express process, SQLite file and SMTP settings. The admin site has its own static build and host. Local development uses `npm run dev` and the path `/src/admin/index.html` on the Vite origin. Run `npm run test:photo` for a local Chrome test with simulated responses.
+
+1. Install the locked dependencies for both packages, including the server's native Sharp package, and build all three outputs on the deployment host.
+
+   ```bash
+   npm ci
+   npm --prefix server ci
+   npm run build
+   npm run build:admin
+   npm --prefix server run build
+   ```
+
+   Include `npm run build:admin` in the host's deploy command on subsequent releases. The web app uses `dist/` and the admin host uses `dist-admin/`. The Android bundle and web service worker exclude the admin build.
+
+2. Configure the API process with `NODE_ENV=production`, a working SMTP sender, and `PHOTO_ADMIN_EMAIL` set to the verified administrator. The Fareloch default is `jacob@stephens.page`. Self-hosters should override it before startup. `PHOTO_ADMIN_ORIGIN` defaults to `https://admin.fareloch.app` with no trailing slash. Keep `APP_URL` pointed at the consumer app for email verification. Restart the service to initialize the photo tables.
+
+3. Point the admin DNS record at the host, obtain a certificate for that name and redirect HTTP to HTTPS. Use this HTTPS virtual host alongside the existing app. Preserve the host header and proxy only the administration endpoints on this origin.
+
+   ```apache
+   <VirtualHost *:443>
+       ServerName admin.fareloch.app
+       DocumentRoot /var/www/macros.stephens.page/dist-admin
+       <Directory /var/www/macros.stephens.page/dist-admin>
+           Options -Indexes +FollowSymLinks
+           AllowOverride None
+           Require all granted
+       </Directory>
+       ProxyPreserveHost On
+       ProxyPass /api/photo-admin/ http://127.0.0.1:3457/api/photo-admin/
+       ProxyPassReverse /api/photo-admin/ http://127.0.0.1:3457/api/photo-admin/
+       SSLEngine On
+       SSLCertificateFile /etc/letsencrypt/live/admin.fareloch.app/fullchain.pem
+       SSLCertificateKeyFile /etc/letsencrypt/live/admin.fareloch.app/privkey.pem
+       Include /etc/letsencrypt/options-ssl-apache.conf
+   </VirtualHost>
+   ```
+
+4. Check `sudo apache2ctl configtest` and reload Apache. Verify the admin login, default limits and account list before enabling paid analysis. Admin sessions last eight hours in the single API process. A service restart ends those sessions. Admin sign-out leaves the app session intact.
+
+5. Add `OPENAI_API_KEY` to the API service's secret environment and restart it. Keep the key out of Vite and both client bundles. The primary site must allow JSON requests up to 2 MiB for `/api/photos/analyze`. Exclude request bodies from proxy and application logging. Removing the key and restarting disables new analysis while leaving reports and existing entries available.
+
+The default `PHOTO_MODEL` is `gpt-5.4-mini`. Rates in USD per million tokens default to `PHOTO_INPUT_RATE=0.75`, `PHOTO_CACHED_RATE=0.075` and `PHOTO_OUTPUT_RATE=4.50`. For another model, set all three rates and check its support for the request format and the [reservation assumptions](docs/photo-model-research.md). Unknown model pricing disables analysis. Changes apply to new requests. Compare estimates with provider billing, especially after pricing changes.
+
+Confirm mail delivery using a verified test account other than the administrator. One analysis incurs provider cost even when the draft is discarded. The service retries pending mail every minute. A known rejected request consumes one daily slot with zero estimated cost. A request with uncertain usage holds its reservation for that UTC month. The dashboard reports outstanding amounts separately.
+
+## Release (version bump + Android build + GitHub release)
 
 From a clean, up-to-date `main` on your workstation:
 

@@ -8,6 +8,7 @@ import { DAILY_CHECKS } from '../../server/src/daily-checks';
 import { createMountedLifetime } from '../mounted-lifetime';
 import { mountMealEditSession } from './meal-edit-session';
 import { mountMealListSession } from './meal-list-session';
+import { openPhotoLog } from './photo-log';
 
 function formatDateSub(dateStr: string): string {
   const d = new Date(dateStr + 'T12:00:00');
@@ -169,6 +170,7 @@ function mountDashboardDateSession(root: HTMLElement, initialDate: string) {
   let picker: HTMLInputElement | undefined;
   let releaseMeals = () => {};
   let releaseEditor = () => {};
+  let releasePhoto = () => {};
 
   function syncSummaryVisibility() {
     if (!isLive()) return;
@@ -294,6 +296,7 @@ function mountDashboardDateSession(root: HTMLElement, initialDate: string) {
   }
 
   function releaseSelectionResources() {
+    releasePhoto();
     releaseEditor();
     releaseMeals();
     timers.forEach(timer => clearTimeout(timer));
@@ -319,6 +322,13 @@ function mountDashboardDateSession(root: HTMLElement, initialDate: string) {
       releaseMeals = mountMealListSession(container, {
         meals: currentMeals, date, targets: getTargets(isWorkout), parentIsCurrent: isCurrent,
         onAddFood: (type, mealDate) => navigate(`#/log?meal=${type}&date=${mealDate}`),
+        onPhoto: isGuestMode() ? undefined : type => {
+          releasePhoto();
+          releasePhoto = openPhotoLog(root, date, type, isCurrent, async (_count, write) => {
+            await write();
+            if (isCurrent()) void refreshMeals(date);
+          });
+        },
         onEdit: meal => showEditMealModal(meal, date),
         onDeleted: () => {
           if (isCurrent()) later(() => { void refreshMeals(date); }, 300);

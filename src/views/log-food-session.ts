@@ -5,6 +5,7 @@ import { isGuestMode } from '../local-db';
 import { mountMealAddSession, type MealSelection } from './meal-add-session';
 import { mountLogFoodTabs } from './log-food-tabs';
 import { mountBarcodeScanner } from './barcode-scanner-session';
+import { openPhotoLog } from './photo-log';
 import { createMountedLifetime } from '../mounted-lifetime';
 import type { MealType } from '../types';
 
@@ -12,6 +13,7 @@ export function mountLogFood(root: HTMLElement, date: string, mealType: MealType
   let disposeMealAdd: (() => void) | undefined;
   let disposeTabs: (() => void) | undefined;
   let disposeScanner: (() => void) | undefined;
+  let disposePhoto: (() => void) | undefined;
   let addedEntries = 0;
   let pendingWrites = 0;
   let finishing = false;
@@ -27,6 +29,7 @@ export function mountLogFood(root: HTMLElement, date: string, mealType: MealType
       disposeTabs?.();
       disposeMealAdd?.();
       disposeScanner?.();
+      disposePhoto?.();
     },
   });
   const accountId = state.user?.id;
@@ -46,6 +49,14 @@ export function mountLogFood(root: HTMLElement, date: string, mealType: MealType
   });
   disposeTabs = tabs.dispose;
   disposeScanner = mountBarcodeScanner(root, { onBarcode: tabs.lookupBarcode, isParentLive: isLive });
+  on(root.querySelector('.photo-button'), 'click', () => {
+    if (finishing) return;
+    find('scanner-close').click();
+    disposePhoto?.();
+    const key = Symbol();
+    disposePhoto = openPhotoLog(root, date, mealType, isLive, (count, write) =>
+      recordEntry(key, write, 'Could not add the reviewed foods.', count));
+  });
 
   // Back button
   on(find('back-btn'), 'click', () => navigate('#/'));
@@ -70,13 +81,13 @@ export function mountLogFood(root: HTMLElement, date: string, mealType: MealType
     navigate('#/');
   }
 
-  async function recordEntry(key: string | symbol, write: () => Promise<unknown>, failureMessage: string) {
+  async function recordEntry(key: string | symbol, write: () => Promise<unknown>, failureMessage: string, count = 1) {
     pendingWrites++;
     try {
       await write();
       failedWritesWhileFinishing.delete(key);
       if (isLive()) {
-        addedEntries++;
+        addedEntries += count;
         find('log-food-count').textContent = `${addedEntries} ${addedEntries === 1 ? 'entry' : 'entries'} added`;
         if (guest) tabs.refreshEnteredFoods();
       }

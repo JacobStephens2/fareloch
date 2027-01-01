@@ -17,3 +17,5 @@ server/node_modules/
 
 # Android release outputs from scripts/release.sh (build host)
 release-artifacts/
+
+/dist-admin/
