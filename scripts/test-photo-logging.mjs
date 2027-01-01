@@ -19,7 +19,8 @@ try {
   const buffer = await sharp({ create: { width: 2000, height: 1200, channels: 3, background: '#469076' } })
     .withMetadata().jpeg().toBuffer();
   const photo = { name: 'meal.jpg', mimeType: 'image/jpeg', buffer };
-  const meals = [], analyses = [], confirmations = [];
+  const meals = [], analyses = [], confirmations = [], verifications = [];
+  let signedOut = true;
   let verified = false, signedIn = false, limit = 10;
   const time = new Date().toISOString();
   await page.route('**/*', async route => {
@@ -29,7 +30,10 @@ try {
     if (!path.startsWith('/api/')) return route.continue();
     const respond = (json, status = 200) => route.fulfill({ json, status });
     switch (path.slice(5)) {
-      case 'auth/me': return respond({ user });
+      case 'auth/me': return signedOut ? respond({ error: 'Sign in' }, 401) : respond({ user });
+      case 'auth/verify-email':
+        verifications.push(req.postDataJSON());
+        return respond({ success: true });
       case 'photos/access': return respond({ verified, remaining: 10, reset: time,
         blocked: verified ? undefined : 'Verify your email to analyze a photo.' });
       case 'photos/analyze': {
@@ -56,6 +60,14 @@ try {
     }
   });
   const at = s => page.locator(s);
+  // Verification links often open in a different browser from the signed-in app.
+  await page.goto(origin + '#/verify-email?token=verification-fixture');
+  await page.locator('#login-form, #verify-msg .form-success').first().waitFor();
+  assert.deepEqual(verifications, [{ token: 'verification-fixture' }]);
+  await page.getByText('Go to dashboard').click();
+  await at('#login-form').waitFor();
+  signedOut = false;
+  await page.goto('about:blank');
   await page.goto(origin);
   await at('#date-prev').click();
   await page.getByLabel('Log Lunch from photo').click();
