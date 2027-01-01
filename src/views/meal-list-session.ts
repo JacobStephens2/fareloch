@@ -1,4 +1,5 @@
 import { meals } from '../api';
+import { cameraButton } from './photo-log';
 import { createMountedLifetime } from '../mounted-lifetime';
 import type { MealLog, MealType } from '../types';
 import { mealPulseStatus, mealTargets, totalMacros } from '../../server/src/nutrition';
@@ -11,13 +12,14 @@ const MEAL_LABELS: Record<MealType, string> = {
 // Local effects end permanently with this list. Accepted deletes still notify
 // the captured Dashboard date session, which owns refresh eligibility and timing.
 export function mountMealListSession(container: HTMLElement, {
-  meals: mealList, date, targets, parentIsCurrent, onAddFood, onEdit, onDeleted,
+  meals: mealList, date, targets, parentIsCurrent, onAddFood, onPhoto, onEdit, onDeleted,
 }: {
   meals: readonly MealLog[];
   date: string;
   targets: { cal: number; carbs: number; protein: number; fat: number };
   parentIsCurrent: () => boolean;
   onAddFood: (type: MealType, date: string) => void;
+  onPhoto?: (type: MealType) => void;
   onEdit: (meal: MealLog) => void;
   onDeleted: () => void;
 }): () => void {
@@ -88,7 +90,10 @@ export function mountMealListSession(container: HTMLElement, {
 
     html += `
         </div>
-        <button class="btn btn-add-meal" data-meal-type="${type}" data-date="${date}">+ Add Food</button>
+        <div class="meal-actions">
+          <button class="btn btn-add-meal" data-meal-type="${type}" data-date="${date}">+ Add Food</button>
+          ${onPhoto ? cameraButton('Log ' + MEAL_LABELS[type] + ' from photo') : ''}
+        </div>
       </div>
     `;
   }
@@ -108,6 +113,11 @@ export function mountMealListSession(container: HTMLElement, {
     return lifetime.isLive();
   };
   const options = { signal: lifetime.signal };
+  container.querySelectorAll('.photo-button').forEach((button, index) => {
+    button.addEventListener('click', () => {
+      if (isLive()) onPhoto?.(MEAL_ORDER[index]);
+    }, options);
+  });
 
   container.querySelectorAll<HTMLButtonElement>('.btn-add-meal').forEach((button, index) => {
     const type = MEAL_ORDER[index];

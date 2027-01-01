@@ -7,6 +7,9 @@ import { fileURLToPath } from 'url';
 import { getDb } from './db.js';
 import { expireWriteResults } from './middleware/tracking-write.js';
 import api from './routes/index.js';
+import { deliverPhotoMail } from './routes/photos.js';
+import { recoverPhotoRequests } from './photo-usage.js';
+import { photoProvider } from './photo-provider.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const PORT = parseInt(process.env.PORT || '3457');
@@ -33,7 +36,7 @@ const allowedOrigins = new Set([
 
 app.use((req, res, next) => {
   const origin = req.headers.origin;
-  if (origin && allowedOrigins.has(origin)) {
+  if (origin && allowedOrigins.has(origin) && !req.path.startsWith('/api/photo-admin/')) {
     res.setHeader('Access-Control-Allow-Origin', origin);
     res.setHeader('Vary', 'Origin');
     res.setHeader('Access-Control-Allow-Credentials', 'true');
@@ -47,7 +50,6 @@ app.use((req, res, next) => {
   next();
 });
 
-app.use(express.json());
 app.use(cookieParser());
 
 // Rate limiting
@@ -65,14 +67,18 @@ const apiLimiter = rateLimit({
 
 app.post('/api/tokens', authLimiter);
 app.use('/api/auth/login', authLimiter);
+app.use('/api/photo-admin/login', authLimiter);
 app.use('/api/auth/register', authLimiter);
 app.use('/api/auth/forgot-password', authLimiter);
+app.use('/api/auth/resend-verification', authLimiter);
 app.use('/api', apiLimiter);
 
 app.use('/api', api);
 
 // Initialize database
-getDb();
+recoverPhotoRequests(getDb(), photoProvider());
+void deliverPhotoMail();
+setInterval(deliverPhotoMail, 60_000).unref();
 expireWriteResults();
 setInterval(expireWriteResults, 60 * 60 * 1000).unref();
 

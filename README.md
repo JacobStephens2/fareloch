@@ -14,6 +14,7 @@ The legacy address [macros.stephens.page](https://macros.stephens.page) still wo
 - **Meal logging** — breakfast, lunch, dinner, snacks with per-meal subtotals
 - **Food search** — combo search across Open Food Facts and USDA FoodData Central APIs
 - **Barcode scanner** — scan packaged foods using device camera
+- **Photo logging** — take or select a food photo, correct estimated portions and nutrition, then add reviewed foods together. Requires a verified account and a configured server. See [photo logging](docs/photo-logging.md) and [administrator setup](DEPLOYMENT.md#photo-logging-and-administration).
 - **Custom foods** — create your own foods with manual macro entry, auto-calculated calories
 - **Recipes** — build from ingredients or enter macros manually, custom serving units
 - **Weight tracking** - log weight and optional navel waist circumference, with a trend chart and a personal Waist-Thermostat ceiling
@@ -102,17 +103,19 @@ Environment variables for the server (set in systemd service or `.env`):
 | `USDA_API_KEY` | USDA FoodData Central API key |
 | `FATSECRET_CLIENT_ID` | FatSecret Platform API client ID |
 | `FATSECRET_CLIENT_SECRET` | FatSecret Platform API client secret |
+| `OPENAI_API_KEY` | Server-only key for photo analysis. Omit it to keep analysis off. |
+| `PHOTO_MODEL` | Defaults to `gpt-5.4-mini`. [Model selection and rate assumptions](docs/photo-model-research.md) |
+| `PHOTO_ADMIN_EMAIL` | Verified administrator account and recipient for usage alerts. Set this to your own address when self-hosting. |
+| `PHOTO_ADMIN_ORIGIN` | HTTPS origin of the separate admin build. Defaults to `https://admin.fareloch.app`. |
 
 ## Deploy
 
-```bash
-# Frontend (DocumentRoot is this repo's dist/)
-npm run build
+See the [production deployment guide](DEPLOYMENT.md#deploy-steps) for the automated release, separate admin site, service configuration and verification.
 
-# Server
-cd server
-npx tsc
-sudo systemctl restart macros-api
+```bash
+# Manual build and restart on the production host
+./deploy.sh
+./deploy-server.sh
 ```
 
 ## License

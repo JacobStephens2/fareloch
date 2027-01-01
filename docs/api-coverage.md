@@ -39,3 +39,16 @@ Token management requires an owner login via the existing session cookie or logi
 | Revoke a token | `DELETE /tokens/{id}` | Removes the owner's token and its saved retry results immediately. |
 
 The device owns camera access, theme selection, app navigation, offline search snapshots and guest data, including sample data. Guest search and barcode lookup still contact the server.
+
+## Photo logging
+
+The [paid analysis decision](adr/0005-paid-photo-analysis-access.md) reserves the following routes for first-party sign-in. Neither delegated token scope grants access. Confirmed entries appear in the normal meal log and remain editable through the tracking API.
+
+| Operation | Behavior |
+| --- | --- |
+| `GET /photos/access` | Check verification, remaining daily analyses, reset time and any reason analysis is blocked. |
+| `POST /photos/analyze` | Submit a fresh request ID, a resized JPEG data URL and optional context. Returns draft foods only. Duplicate IDs cannot trigger a second provider call. |
+| `POST /photos/confirm` | Submit that account's analysis ID, selected date, meal type and reviewed items. The same confirmation can be safely retried. |
+| `POST /photo-admin/login`, `POST /photo-admin/logout` | Open or close an independent administrator session. |
+| `GET /photo-admin/report` | Return account access, limits and usage metadata for reports and CSV. |
+| `PUT /photo-admin/limits`, `PUT /photo-admin/access` | Change site limits or suspend and restore a specific account's analysis access. |
