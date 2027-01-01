@@ -66,6 +66,23 @@ const dollars = (micros: number) => '$' + (micros / 1e6).toFixed(6);
 const summary = ({ cost, held }: { cost: number; held: number }) =>
   dollars(cost) + (held ? ' + ' + dollars(held) + ' reserved' : '');
 
+function checkBudget(db: Db, time: string, total = monthly(db, time)) {
+  const { monthlyCents, warningPercent } = limits(db);
+  if (total.cost + total.held < monthlyCents * 10000 * warningPercent / 100) return;
+  const month = time.slice(0, 7);
+  db.prepare('INSERT OR IGNORE INTO photo_notices VALUES (?, ?, ?)').run(
+    'budget-' + month, 'Fareloch photo budget warning',
+    `${month} UTC usage and reservations: ${summary(total)} of ${dollars(monthlyCents * 10000)}. Warning threshold: ${warningPercent}%.`);
+}
+
+export function updateLimits(db: Db, { daily, monthlyCents, warningPercent }: PhotoLimits, now: Date) {
+  db.transaction(() => {
+    db.prepare('UPDATE photo_limits SET daily=?, monthly_cents=?, warning_percent=?')
+      .run(daily, monthlyCents, warningPercent);
+    checkBudget(db, now.toISOString());
+  }).immediate();
+}
+
 export function settlePhoto(db: Db, id: number, provider: PhotoProvider, analysis: Analysis) {
   db.transaction(() => {
     const row = db.prepare(`SELECT u.email, p.time, p.user_id AS userId, p.reserved_micros AS reserved FROM photo_usage p
@@ -88,11 +105,7 @@ export function settlePhoto(db: Db, id: number, provider: PhotoProvider, analysi
         'Fareloch this month: ' + summary(total),
       ].join('\n'));
     }
-    const { monthlyCents, warningPercent } = limits(db);
-    if (total.cost + total.held >= monthlyCents * 10000 * warningPercent / 100) {
-      notice.run('budget-' + row.time.slice(0, 7), 'Fareloch photo budget warning',
-        `${row.time.slice(0, 7)} UTC usage and reservations: ${summary(total)} of ${dollars(monthlyCents * 10000)}. Warning threshold: ${warningPercent}%.`);
-    }
+    checkBudget(db, row.time, total);
   }).immediate();
 }
 
@@ -111,12 +124,17 @@ export function photoMailer(db: () => Db, send: SendMail) {
     if (running) return;
     running = true;
     try {
-      const pending = db().prepare<[], { notice_key: string; subject: string; body: string }>(
-        'SELECT * FROM photo_notices WHERE body IS NOT NULL ORDER BY rowid LIMIT 1');
-      for (let notice = pending.get(); notice; notice = pending.get()) {
-        await send({ to: administrator(), from: process.env.SMTP_FROM || 'noreply@fareloch.app',
-          subject: notice.subject, text: notice.body });
-        db().prepare('UPDATE photo_notices SET body=NULL WHERE notice_key=?').run(notice.notice_key);
+      const pending = db().prepare<[number], { rowid: number; notice_key: string; subject: string; body: string }>(
+        'SELECT rowid, * FROM photo_notices WHERE body IS NOT NULL AND rowid > ? ORDER BY rowid LIMIT 1');
+      for (let notice = pending.get(0); notice; notice = pending.get(notice.rowid)) {
+        try {
+          await send({ to: administrator(), from: process.env.SMTP_FROM || 'noreply@fareloch.app',
+            subject: notice.subject, text: notice.body });
+          db().prepare('UPDATE photo_notices SET body=NULL WHERE notice_key=?').run(notice.notice_key);
+        } catch {
+          // Leave this notice pending for the next pass without delaying later notices.
+          console.error('Photo notice delivery failed. Will retry.');
+        }
       }
     } catch {
       console.error('Photo notice delivery failed. Will retry.');

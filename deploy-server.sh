@@ -2,7 +2,8 @@
 set -e
 
 cd server
-npx tsc
+npm ci
+npm run build
 sudo systemctl restart macros-api
 
 echo "Server deployed."

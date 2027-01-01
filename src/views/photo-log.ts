@@ -92,7 +92,7 @@ export function openPhotoLog(root: HTMLElement, date: string, mealType: MealType
   let requestId = '';
   let saving = false;
   const lifetime = createMountedLifetime(dialog, {
-    ownedNodes: [controls, review, preview, analyze, save],
+    ownedNodes: [...dialog.querySelectorAll('*')],
     cleanup() {
       preview.removeAttribute('src');
       thumbnail.removeAttribute('src');

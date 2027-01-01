@@ -84,6 +84,15 @@ try {
   await at('[data-key=calories]').last().fill('120');
   await page.getByLabel('Remove food').nth(1).click();
   assert.match(await at('.photo-log output').innerText(), /223 kcal/);
+  for (const field of await at('[data-key=fatG]').all()) await field.fill('0.04');
+  assert.match(await at('.photo-log output').innerText(), /0g fat/);
+  await at('#photo-add').click();
+  await at('.photo-item').last().evaluate(row => {
+    const parent = row.parentElement;
+    row.remove();
+    parent.append(row);
+  });
+  assert.equal(await at('.photo-item').count(), 2);
   assert.equal(confirmations.length, 0);
   assert(await at('dialog').evaluate(d => d.scrollWidth <= d.clientWidth));
   await at('#photo-save').click();
@@ -103,7 +112,19 @@ try {
   await at('#photo-save').click();
   await page.getByText('2 entries added').waitFor();
   await at('.log-page .photo-button').click();
-  await at('#photo-close').click();
+  await at('#photo-file').evaluate(input => {
+    const parent = input.parentElement;
+    input.remove();
+    parent.append(input);
+  });
+  assert.equal(await at('dialog').count(), 0);
+  await at('.log-page .photo-button').evaluate(button => {
+    const parent = button.parentElement;
+    button.remove();
+    parent.append(button);
+    button.click();
+  });
+  assert.equal(await at('dialog').count(), 0);
   assert.equal(confirmations.length, 3);
 
   await page.goto(origin + 'src/admin/index.html');

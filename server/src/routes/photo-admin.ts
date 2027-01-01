@@ -2,13 +2,13 @@ import { randomUUID } from 'node:crypto';
 import { Router } from 'express';
 import { createAccountAuth } from '../account-auth.js';
 import { getDb } from '../db.js';
-import { administrator, photoReport } from '../photo-usage.js';
+import { administrator, photoReport, updateLimits } from '../photo-usage.js';
 import { createLazyMailSender } from './auth.js';
 
 const cookie = 'fareloch_photo_admin';
 const duration = 8 * 60 * 60 * 1000;
 
-export function createPhotoAdminRouter() {
+export function createPhotoAdminRouter(deliver: () => Promise<void>) {
   const router = Router();
   const sessions = new Map<string, { id: number; version: number; expires: number }>();
   const auth = createAccountAuth({ db: getDb, sendMail: createLazyMailSender(), signToken: () => randomUUID() });
@@ -66,8 +66,8 @@ export function createPhotoAdminRouter() {
       res.status(400).json({ error: 'Enter positive limits and a warning percentage up to 100.' });
       return;
     }
-    getDb().prepare('UPDATE photo_limits SET daily=?, monthly_cents=?, warning_percent=?')
-      .run(daily, monthlyCents, warningPercent);
+    updateLimits(getDb(), { daily, monthlyCents, warningPercent }, new Date());
+    void deliver();
     res.json({ ok: true });
   });
 

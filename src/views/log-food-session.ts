@@ -23,7 +23,7 @@ export function mountLogFood(root: HTMLElement, date: string, mealType: MealType
   const find = <T extends HTMLElement = HTMLElement>(id: string) => root.querySelector<T>(`#${id}`)!;
   const { isLive: isMounted, signal, dispose } = createMountedLifetime(root, {
     ownedNodes: [...root.querySelectorAll(
-      '#back-btn, #log-food-done, #log-food-count, #quick-log-feedback, #food-search, .tab, #tab-content, #scan-btn, #scanner-close, #scanner-container, #scanner-video, #food-detail-modal, #modal-food-name, #modal-close, #modal-body',
+      '#back-btn, #log-food-done, #log-food-count, #quick-log-feedback, #food-search, .tab, #tab-content, .photo-button, #scan-btn, #scanner-close, #scanner-container, #scanner-video, #food-detail-modal, #modal-food-name, #modal-close, #modal-body',
     )],
     cleanup: () => {
       disposeTabs?.();

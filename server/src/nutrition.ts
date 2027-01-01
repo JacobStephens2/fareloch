@@ -108,6 +108,15 @@ export function roundMacros(m: Macros, policy: RoundingPolicy): Macros {
   };
 }
 
+// Preview what the meal log will sum after each entry is rounded for storage.
+// An empty numeric input reads as NaN until the user fills the required field.
+export function storedMealTotal(items: readonly Macros[]): Macros {
+  return items.reduce((sum, item) => addMacros(sum, roundMacros({
+    calories: item.calories || 0, carbsG: item.carbsG || 0,
+    proteinG: item.proteinG || 0, fatG: item.fatG || 0,
+  }, 'stored')), { calories: 0, carbsG: 0, proteinG: 0, fatG: 0 });
+}
+
 // How many default servings one household measure is. A falsy serving size counts as 1.
 export function unitScale(gramWeight: number, servingSize: number): number {
   return gramWeight / (servingSize || 1);

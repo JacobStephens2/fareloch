@@ -1,7 +1,13 @@
+@font-face {
+  font-family: Inter;
+  src: url('../../about/inter-latin.woff2') format('woff2');
+  font-weight: 100 900;
+  font-display: swap;
+}
 * { box-sizing: border-box; }
 [hidden] { display: none !important; }
 body {
-  margin: 0; background: #f3f7f7; color: #162c35;
+  margin: 0; background: #f8f9ff; color: #162c35;
   font: 15px/1.5 Inter, -apple-system, BlinkMacSystemFont, sans-serif;
   font-variant-numeric: tabular-nums;
 }
@@ -16,15 +22,15 @@ h1 { font-size: clamp(24px, 4vw, 32px); letter-spacing: -1px; }
 h2 { font-size: 17px; letter-spacing: -.3px; }
 p { font-size: 14px; color: #526670; }
 #error:not(:empty) { padding: 12px 16px; border-radius: 10px; background: #ffe7df; color: #96200c; margin: 16px 0; }
-.panel { background: white; border: 1px solid #dbe6e4; border-radius: 18px; padding: 22px; margin: 20px 0; }
+.panel { background: white; box-shadow: 0 6px 22px #12283b08; border-radius: 18px; padding: 22px; margin: 20px 0; }
 button, input, select {
   color: #183e3b; background: white; font: inherit; font-size: 14px; border-radius: 10px;
-  min-width: 0; min-height: 40px; padding: 8px 12px; border: 1px solid #b8ceca;
+  min-width: 0; min-height: 40px; padding: 8px 12px; border: 1px solid #41695f4d;
 }
 button, summary { cursor: pointer; font-weight: 600; }
 button:hover { border-color: #188264; box-shadow: 0 2px 6px #1538351a; }
 button:disabled { opacity: .5; }
-.primary { background: #066e50; color: white; border-color: transparent; }
+.primary { background: linear-gradient(145deg, #087c59, #006c49); color: white; border-color: transparent; }
 label { font-size: 13px; font-weight: 600; display: grid; gap: 4px; min-width: 0; }
 #login { max-width: 400px; margin: 12vh auto; display: grid; gap: 18px; padding: 32px; }
 progress { width: 100%; margin: 14px 0 6px; height: 10px; border-radius: 12px; accent-color: #078263; }
@@ -42,7 +48,7 @@ article strong { display: block; font-size: clamp(22px, 3vw, 30px); margin: 8px 
 .chart { height: 250px; margin-top: 12px; }
 .scroll { overflow-x: auto; max-height: 470px; margin: 12px -8px 0; }
 table { border-collapse: collapse; width: 100%; text-align: right; white-space: nowrap; font-size: 14px; }
-td, th { border-bottom: 1px solid #e0e8e6; padding: 10px; }
+td, th { border-bottom: 1px solid #41695f1a; padding: 10px; }
 th { background: #eef5f4; font-size: 13px; color: #395f60; position: sticky; top: 0; }
 td:first-child, th:first-child { text-align: left; }
 td button { min-height: 32px; padding: 5px 12px; font-size: 13px; }

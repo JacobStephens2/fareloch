@@ -42,7 +42,7 @@ beforeAll(async () => {
   const app = express();
   app.use(cookieParser());
   app.use('/api/photos', createPhotoRouter(provider, async () => {}));
-  app.use('/api/photo-admin', express.json(), createPhotoAdminRouter());
+  app.use('/api/photo-admin', express.json(), createPhotoAdminRouter(async () => {}));
   server = createServer(app);
   server.listen(0, '127.0.0.1');
   await once(server, 'listening');
@@ -146,16 +146,26 @@ it('settles discarded estimates, retries email, excludes the admin only from ind
   const drain = photoMailer(getDb, send);
   vi.spyOn(console, 'error').mockImplementation(() => {});
   await drain();
+  expect(send).toHaveBeenCalledTimes(3);
   await drain();
   await drain();
   const notices = send.mock.calls.slice(1).map(call => call[0]);
   expect(notices).toHaveLength(3);
-  expect(notices[0].subject).toMatch(/budget/);
-  expect(notices[2].to).toBe(admin);
+  expect(notices[2].subject).toMatch(/budget/);
+  expect(notices[1].to).toBe(admin);
   for (const value of ['food@example.org', now.toISOString(), '$0.001725', '$0.003450', '$0.005175']) {
-    expect(notices[2].text).toContain(value);
+    expect(notices[1].text).toContain(value);
   }
   expect(JSON.stringify(notices)).not.toContain('Basmati');
+});
+
+it('warns immediately when lower limits put existing usage over the warning threshold', async () => {
+  const { cookie } = await call('photo-admin/login', { email: admin, password }, '');
+  settlePhoto(db, reservePhoto(db, 2, key, provider, new Date()), provider, estimate);
+  const limits = { daily: 10, monthlyCents: 1, warningPercent: 15 };
+  expect((await call('photo-admin/limits', limits, '', cookie, 'PUT')).status).toBe(200);
+  expect(db.prepare("SELECT body FROM photo_notices WHERE notice_key LIKE 'budget-%'").get())
+    .toMatchObject({ body: expect.stringContaining('$0.001725 of $0.010000') });
 });
 
 it('recovers interrupted charges without another analysis and sends notices queued during delivery', async () => {

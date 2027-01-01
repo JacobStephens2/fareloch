@@ -1725,13 +1725,13 @@ body:has(.photo-log[open]) { overflow: hidden; }
 .photo-log a { text-decoration: underline; }
 .photo-log label { display: block; font-size: 13px; font-weight: 600; color: var(--text-secondary); min-width: 0; }
 .photo-log input, .photo-log textarea {
-  border: 1px solid var(--outline-variant); border-radius: 10px; background: var(--surface-card);
+  border: 1px solid color-mix(in srgb, var(--outline-variant) 75%, transparent); border-radius: 10px; background: var(--surface-card);
   color: var(--text); padding: 9px; width: 100%; min-width: 0; margin-top: 4px; font-size: 16px;
 }
 .photo-log textarea { resize: vertical; margin-bottom: 8px; }
 #photo-status:not(:empty) { margin: 14px 0; padding: 10px; background: var(--surface-low); border-radius: 10px; scroll-margin-top: 92px; }
 #photo-review { margin-top: 22px; }
-#analyze:not(:disabled) { background: var(--primary); color: white; }
+.photo-log .btn-primary { background: linear-gradient(145deg, #087c59, #006c49); color: white; }
 #photo-review:not([hidden]) { padding-top: 6px; }
 .photo-item { background: var(--surface-low); border-radius: 16px; padding: 12px; margin-bottom: 12px; }
 .photo-name, .photo-portion, .photo-nutrients { display: grid; gap: 8px; }

@@ -10,7 +10,7 @@ import weightRoutes from './weight.js';
 import workoutDayRoutes from './workout-days.js';
 import dailyCheckRoutes from './daily-checks.js';
 import { createPhotoAdminRouter } from './photo-admin.js';
-import { createPhotoRouter } from './photos.js';
+import { createPhotoRouter, deliverPhotoMail } from './photos.js';
 
 const api = Router();
 
@@ -27,7 +27,7 @@ api.use('/recipes', recipeRoutes);
 api.use('/weight', weightRoutes);
 api.use('/workout-days', workoutDayRoutes);
 api.use('/daily-checks', dailyCheckRoutes);
-api.use('/photo-admin', createPhotoAdminRouter());
+api.use('/photo-admin', createPhotoAdminRouter(deliverPhotoMail));
 
 // Health check
 api.get('/health', (_req, res) => {

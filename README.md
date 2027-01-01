@@ -110,14 +110,12 @@ Environment variables for the server (set in systemd service or `.env`):
 
 ## Deploy
 
-```bash
-# Frontend (DocumentRoot is this repo's dist/)
-npm run build
+See the [production deployment guide](DEPLOYMENT.md#deploy-steps) for the automated release, separate admin site, service configuration and verification.
 
-# Server
-cd server
-npx tsc
-sudo systemctl restart macros-api
+```bash
+# Manual build and restart on the production host
+./deploy.sh
+./deploy-server.sh
 ```
 
 ## License

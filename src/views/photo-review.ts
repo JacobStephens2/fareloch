@@ -1,18 +1,15 @@
-import { roundMacros, scaleMacros } from '../../server/src/nutrition';
+import { roundMacros, scaleMacros, storedMealTotal } from '../../server/src/nutrition';
+import { createMountedLifetime } from '../mounted-lifetime';
 import { macroFields, maxItems, type PhotoItem } from '../../server/src/photo-contract';
 
 const labels = { calories: 'kcal', carbsG: 'Carbs (g)', proteinG: 'Protein (g)', fatG: 'Fat (g)' };
 
 export function photoReview(host: HTMLElement, total: HTMLElement, add: HTMLButtonElement, save: HTMLButtonElement) {
-  const rows = new Map<HTMLElement, () => PhotoItem>();
-  const items = () => Array.from(rows.values(), read => read());
+  const rows = new Map<HTMLElement, { read: () => PhotoItem; isLive: () => boolean; dispose: () => void }>();
+  const items = () => Array.from(rows.values()).filter(row => row.isLive()).map(row => row.read());
 
   function update() {
-    const sum = { calories: 0, carbsG: 0, proteinG: 0, fatG: 0 };
-    for (const item of items()) {
-      for (const key of macroFields) sum[key] += item[key] || 0;
-    }
-    const m = roundMacros(sum, 'display');
+    const m = roundMacros(storedMealTotal(items()), 'display');
     total.textContent = `${m.calories} kcal · ${m.carbsG}g carbs · ${m.proteinG}g protein · ${m.fatG}g fat`;
     add.disabled = rows.size >= maxItems;
     save.disabled = !rows.size;
@@ -46,7 +43,18 @@ export function photoReview(host: HTMLElement, total: HTMLElement, add: HTMLButt
     }
     // Scale from the last manual edit, so typing 1 then 18 then 180 never compounds rounding.
     let basis = { ...item };
+    host.append(row);
+    const lifetime = createMountedLifetime(row, {
+      ownedNodes: [...row.querySelectorAll('input, button')],
+      cleanup() {
+        rows.delete(row);
+        row.remove();
+        if (host.isConnected) update();
+      },
+    });
+    if (!lifetime.isLive()) return;
     row.addEventListener('input', event => {
+      if (!lifetime.isLive()) return;
       const quantity = input('quantity').valueAsNumber;
       if (quantity > 0 && event.target === input('quantity')) {
         const scaled = roundMacros(scaleMacros(basis, quantity / basis.quantity), 'stored');
@@ -55,10 +63,9 @@ export function photoReview(host: HTMLElement, total: HTMLElement, add: HTMLButt
         basis = read();
       }
       update();
-    });
-    row.querySelector('button')!.onclick = () => { rows.delete(row); row.remove(); update(); };
-    rows.set(row, read);
-    host.append(row);
+    }, { signal: lifetime.signal });
+    row.querySelector('button')!.addEventListener('click', lifetime.dispose, { signal: lifetime.signal });
+    rows.set(row, { read, ...lifetime });
     update();
     return input('name');
   }
@@ -67,7 +74,7 @@ export function photoReview(host: HTMLElement, total: HTMLElement, add: HTMLButt
   return {
     items,
     replace(next: PhotoItem[]) {
-      rows.clear();
+      for (const row of rows.values()) row.dispose();
       host.replaceChildren();
       next.forEach(append);
       update();
