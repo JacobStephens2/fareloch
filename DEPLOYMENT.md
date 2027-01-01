@@ -15,7 +15,7 @@ Browser
   └─ /api/* requests ──► Apache (ProxyPass) ──► Node.js on port 3457
 ```
 
-- **Frontend**: Vite builds static assets into `dist/`. Apache DocumentRoot points at that directory. The app uses hash-based routing (`#/login`, `#/recipes`, etc.), so Apache always serves `index.html` — no server-side routing needed.
+- Vite builds the frontend into `dist/`, the Apache document root. The app uses hash routes such as `#/login` and `#/recipes` from `index.html`. The public marketing page at `/about/` has its own `about/index.html` entry point in the web build.
 - **Backend**: Express server compiled from TypeScript, managed by systemd, listening on `localhost:3457`. Apache proxies any request starting with `/api` to this backend.
 - **Database**: SQLite file under the server `data/` directory. Schema auto-creates on first run and auto-migrates on restart.
 - **SSL**: Let's Encrypt certificates via Certbot, auto-renewed (`fareloch.app` primary; `macros.stephens.page` retained for the redirect vhost).
@@ -105,8 +105,8 @@ cd /var/www/macros.stephens.page
 npm run build
 ```
 
-The web build's PWA worker precaches the app shell only: it never stores or serves
-`/api/` responses, because each carries the caller's login. Signed-in logout deletes
+The web build's PWA worker precaches static assets. It never stores or serves
+`/api/` responses because they can carry account data. Signed-in logout deletes
 the `api-cache` that earlier workers filled. Run `npm run test:pwa-account-cache`
 with Chrome installed to check that a built worker cannot serve one account's API
 response to another. Set `CHROME_BIN` to use a specific Chrome or Chromium

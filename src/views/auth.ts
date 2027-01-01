@@ -1,4 +1,5 @@
 import { auth } from '../api';
+import { API_BASE } from '../api-request';
 import { getQueryParams, setCleanup } from '../router';
 import { mountLoginRegistration } from './login-registration-session';
 import { mountPasswordRecovery } from './password-recovery-session';
@@ -31,6 +32,7 @@ export function loginView() {
           <div class="auth-divider"><span>or</span></div>
           <button id="guest-btn" class="btn btn-outline btn-block">Continue without an account</button>
           <p class="auth-hint">Your data will be stored on this device only</p>
+          <p class="auth-hint"><a href="${API_BASE}/../about/">Explore Fareloch and its AI agent skill</a></p>
         </div>
       </div>
     `,

@@ -1,0 +1,4 @@
+interface:
+  display_name: "Fareloch"
+  short_description: "Log meals and review your Fareloch nutrition data"
+  default_prompt: "Use $fareloch to check how much protein I have left today."

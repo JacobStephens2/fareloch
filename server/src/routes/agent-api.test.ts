@@ -1,6 +1,8 @@
 // @vitest-environment node
 import { once } from 'node:events';
 import { createServer } from 'node:http';
+import { execFile } from 'node:child_process';
+import { fileURLToPath } from 'node:url';
 import bcrypt from 'bcrypt';
 import cookieParser from 'cookie-parser';
 import express from 'express';
@@ -76,6 +78,51 @@ async function grant(access: 'read' | 'write' = 'write', account = owner) {
   expect(result.status).toBe(201);
   return result.data as { token: { id: number }; secret: string };
 }
+
+it('runs the installable skill against a private recipe and safely retries lunch', async () => {
+  const { secret } = await grant();
+  const script = fileURLToPath(new URL('../../../skills/fareloch/scripts/fareloch.mjs', import.meta.url));
+  function run(args: string[], input?: unknown, token = secret) {
+    return new Promise<{ stdout: string; stderr: string; code: number }>((resolve) => {
+      const child = execFile(process.execPath, [script, ...args], {
+        env: { FARELOCH_API_BASE: base, FARELOCH_TOKEN: token },
+      }, (error, stdout, stderr) => {
+        resolve({ stdout, stderr, code: error ? 1 : 0 });
+      });
+      child.stdin!.end(JSON.stringify(input));
+    });
+  }
+  await call(secret, 'POST', '/recipes', {
+    name: 'Salmon rice bowl', totalServings: 1, manualCalories: 640, manualProteinG: 38,
+  });
+  const search = await run(['GET', '/foods/search?q=salmon&includeLogFood=true&savedOnly=true']);
+  const recipeId = JSON.parse(search.stdout).recipes[0].id;
+  const readOnly = await grant('read');
+  const preview = await run(['POST', '/nutrition/preview', '--json'], { recipeId, quantity: 1 }, readOnly.secret);
+  expect(JSON.parse(preview.stdout).totals.proteinG).toBe(38);
+  expect(preview.stderr).toBe('');
+
+  const args = ['POST', '/meals', '--json'];
+  const lunch = { date, mealType: 'lunch', recipeId, servings: 1 };
+  const denied = await run(args, lunch, readOnly.secret);
+  expect(denied.code).toBe(1);
+  expect(denied.stderr).toContain('HTTP 403');
+  expect(denied.stderr).not.toContain(readOnly.secret);
+  const first = await run(args, lunch);
+  expect(first.code).toBe(0);
+  const key = first.stderr.match(/^Idempotency-Key: ([\da-f-]+)\n$/)?.[1];
+  expect(key).toBeTruthy();
+  const retry = await run([...args, '--key', key!], lunch);
+  expect(JSON.parse(retry.stdout)).toEqual(JSON.parse(first.stdout));
+  const dashboard = JSON.parse((await run(['GET', '/dashboard/' + date])).stdout);
+  expect(dashboard.totals.proteinG).toBe(38);
+  expect(dashboard.remaining.proteinG).toBe(dashboard.targets.proteinG - 38);
+  for (const path of ['//other.test/meals', '/meals/../tokens', '/tokens']) {
+    const result = await run(['GET', path]);
+    expect(result.code).toBe(1);
+    expect(result.stderr).toContain('tracking path');
+  }
+}, 15_000);
 
 it('issues a secret once, confirms the current password and records only a digest and metadata', async () => {
   const name = 'Automation';

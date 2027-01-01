@@ -4,9 +4,9 @@ A self-hosted PWA for tracking daily macronutrients and calories. Meal logging, 
 
 Your food. Your targets. Your data.
 
-Live at **https://fareloch.app** (legacy alias: https://macros.stephens.page)
+[Open Fareloch](https://fareloch.app/) · [Explore the app and try the agent demo](https://fareloch.app/about/) · [Install the Fareloch skill](#fareloch-skill-and-agent-api)
 
-See [FARELOCH-NAME.md](./FARELOCH-NAME.md) for the rename decision record.
+The legacy address [macros.stephens.page](https://macros.stephens.page) still works. See [FARELOCH-NAME.md](./FARELOCH-NAME.md) for the rename decision record.
 
 ## Features
 
@@ -20,15 +20,24 @@ See [FARELOCH-NAME.md](./FARELOCH-NAME.md) for the rename decision record.
 - **Copy previous day** — one-tap meal duplication for repetitive diets
 - **Tap to edit, swipe to delete** — touch-friendly meal management
 - **CSV export** — download meal logs and weight data
+- **Agent access** — ask your AI agent to check remaining macros, log a saved recipe or review trends using a personal API token
 - **Dark mode** — automatic via `prefers-color-scheme`
 - **Email/password auth** — with email verification and password reset
 - **PWA** — installable, service worker for fast loading, TWA-ready for Google Play
 
-## Agent API
+## Fareloch skill and agent API
 
-Sign in and open **Settings → API tokens → Manage API tokens**. Give each agent a separate name and choose read-only or read/write access. Confirm your password, then copy the one-time secret into the agent's secret store. Settings lists expiration and last use and lets you revoke a token.
+Install the [Fareloch skill](skills/fareloch/SKILL.md) in your project with Node.js 22 or newer and choose your agent when prompted.
 
-Start with the [agent guide](public/agents.md) or [app and API coverage](docs/api-coverage.md). Each deployment serves the guide at `/agents.md` and the OpenAPI 3.1 contract at `/api/openapi.json`. Agents send an HTTP Bearer token and can use an `Idempotency-Key` to safely retry changes for 24 hours. See the [delegation decision](docs/adr/0003-delegated-account-access.md) for the account security boundary.
+```sh
+npx skills add JacobStephens2/fareloch --skill fareloch
+```
+
+1. Sign in and open **Settings → API tokens → Manage API tokens**. Give each agent a separate name and expiration. Read-only includes your profile, health data and exports. Choose read/write to allow changes, including deletions.
+2. Confirm your password. Store the one-time secret as `FARELOCH_TOKEN` in the agent's secret store. Keep it out of prompts and source files. For self-hosting, set `FARELOCH_API_BASE` to your trusted HTTPS origin followed by `/api`.
+3. Ask “How much protein do I have left today?” With write access, try “Log one serving of my saved salmon bowl for lunch.” Check last use or revoke access in Settings.
+
+Agents can also use HTTP directly. See the [agent guide](https://fareloch.app/agents.md), [OpenAPI 3.1 contract](https://fareloch.app/api/openapi.json) and [app and API coverage](docs/api-coverage.md). Each deployment serves the guide at `/agents.md` and the contract at `/api/openapi.json`. Agents send an HTTP Bearer token and can use an `Idempotency-Key` to safely retry changes for 24 hours. See the [delegation decision](docs/adr/0003-delegated-account-access.md) for the account security boundary.
 
 ## Tech Stack
 

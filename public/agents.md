@@ -2,6 +2,16 @@
 
 The API base is `https://fareloch.app/api` or the owner's trusted self-hosted Fareloch origin plus `/api`. Read the [OpenAPI contract](/api/openapi.json) for all operations, fields and permissions. Use HTTP directly. No MCP client or browser session is required.
 
+## Optional agent skill
+
+The [Fareloch skill](https://github.com/JacobStephens2/fareloch/tree/main/skills/fareloch) includes a Node.js 22+ client for reading the dashboard, previewing nutrition and making changes with retry keys. To install it in a project, run the following and select your agent.
+
+```sh
+npx skills add JacobStephens2/fareloch --skill fareloch
+```
+
+Follow the token setup below. For a self-hosted deployment set `FARELOCH_API_BASE` to the owner's trusted HTTPS origin plus `/api`. Start by asking “How much protein do I have left today?” See the [sample day](/about/#demo) to try the workflow without account access.
+
 ## Connect once
 
 The owner opens **Settings → API tokens → Manage API tokens**, enters a name, selects access and a lifetime, and confirms their current password. The secret appears once. Store it as `FARELOCH_TOKEN` in the agent's secret store. Use a separate token for each agent.
