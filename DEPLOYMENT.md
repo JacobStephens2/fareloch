@@ -145,7 +145,11 @@ cd android && JAVA_HOME=/usr/lib/jvm/java-21-openjdk-amd64 ./gradlew assembleRel
 Native startup unregisters leftover service workers and clears CacheStorage from
 older APKs before checking authentication. It preserves localStorage, including
 guest data and login tokens. Web startup registers the PWA worker and retains its
-offline caches.
+offline caches. The web worker precaches the app shell only: it never stores or
+serves `/api/` responses, because each carries the caller's login. Signed-in logout
+deletes the `api-cache` that earlier workers filled. Run
+`npm run test:pwa-account-cache` with Chrome installed to check that a built worker
+cannot serve one account's API response to another.
 
 Android assets include a retirement-only `sw.js` sourced from
 `src/native-worker-retirement.js`. It never caches or handles requests, and fresh

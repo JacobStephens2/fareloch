@@ -54,10 +54,9 @@ it('builds web PWA and native assets without the test runner installed', async (
       }),
     });
     const caches = (path: string) => matchesApiCache.some(match => match({ url: new URL(path, 'https://fareloch.test') }));
-    expect(caches('/api/foods/recent')).toBe(true);
-    expect(caches('/api/auth/me')).toBe(false);
-    expect(caches('/api/foods/entered')).toBe(false);
-    expect(caches('/api/recipes')).toBe(false);
+    for (const path of ['/api/foods/barcode/012345678905', '/api/foods/recent', '/api/foods/search?q=oats', '/api/meals/2026-11-04', '/api/auth/me']) {
+      expect(caches(path), path).toBe(false);
+    }
 
     const androidBuild = spawnSync('npm', ['run', 'build:android'], {
       cwd: stage,
