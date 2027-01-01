@@ -50,7 +50,9 @@ export const auth = {
     return res;
   },
 
-  me: () => (isGuestMode() ? localAuth.me() : request<{ user: User }>('/auth/me', { cache: 'no-store' })),
+  me: (canRedirectToLogin?: () => boolean) => isGuestMode()
+    ? localAuth.me()
+    : request<{ user: User }>('/auth/me', { cache: 'no-store' }, canRedirectToLogin),
 
   updateProfile: (data: Partial<User>) =>
     isGuestMode()
