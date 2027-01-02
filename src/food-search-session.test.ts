@@ -542,6 +542,20 @@ it.each(['meal', 'ingredient'] as const)('%s submits each captured external sele
   expect(selected.mock.calls).toEqual([[food('Second saved apple')], [food('First saved apple')]]);
 });
 
+it.each(['meal', 'ingredient'] as const)('%s says a signal is needed when a food cannot be saved offline', async kind => {
+  const { host, operations, session, type } = setup(kind);
+  const alert = vi.spyOn(window, 'alert').mockImplementation(() => {});
+  vi.spyOn(navigator, 'onLine', 'get').mockReturnValue(false);
+  operations.search.mockResolvedValueOnce({ foods: [], external: [externalFood('Offline apple')] });
+  operations.saveExternal.mockRejectedValueOnce(new Error('Save failed'));
+  session.setActive(true);
+  type('apple');
+  await vi.advanceTimersByTimeAsync(400);
+  host.querySelector<HTMLElement>('.food-item')!.click();
+  await vi.advanceTimersByTimeAsync(0);
+  expect(alert).toHaveBeenCalledWith('You need a signal to add this food to your account.');
+});
+
 it.each(['meal', 'ingredient'] as const)('%s alerts for a current external save failure and allows retry', async kind => {
   const { host, operations, session, type, selected } = setup(kind);
   const alert = vi.spyOn(window, 'alert').mockImplementation(() => {});

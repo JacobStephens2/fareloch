@@ -5,7 +5,11 @@ import { mountIngredientEditSession } from './ingredient-edit-session';
 import { mountIngredientListSession } from './ingredient-list-session';
 import { mountMacrosEntry } from './macros-entry';
 import { createMountedLifetime } from '../mounted-lifetime';
-import type { Food, RecipeIngredient } from '../types';
+import { NutritionNotKnownError } from '../barcode-errors';
+import { hasKnownCalories, unknownMacros } from '../known-nutrition';
+import { phoneFoods } from '../phone-foods';
+import { mountLogFoodFormSession } from './log-food-form-session';
+import type { Food, RecipeIngredient, UnknownProduct } from '../types';
 import { recipePerServing, roundMacros } from '../../server/src/nutrition';
 
 // One mount owns all editor effects, including work that outlives its DOM.
@@ -42,10 +46,67 @@ export function mountRecipeEditor(root: HTMLElement, recipeId: 'new' | number): 
     kind: 'ingredient',
     isParentLive: isLive,
     foods: foodsApi,
-    onSelect: food => showIngredientModal(food),
+    pack: phoneFoods,
+    findSavedFoods: query => [...foodsApi.entered(query), ...foodsApi.saved(query)
+      .filter(food => !foodsApi.entered(query).some(entered => entered.id === food.id))],
+    onSelect: food => {
+      if (hasKnownCalories(food)) showIngredientModal(food);
+      else void completeIngredient(food);
+    },
+    onUnknownNutrition: product => enterIngredientFromLabel(product),
   });
   disposeSearch = session.dispose;
+  // With a pack, Saved Foods are matched on the device, so make sure this one knows them.
+  void phoneFoods.status().then(status => {
+    if (status.state !== 'absent' && isLive()) void foodsApi.refreshEntered();
+  }, () => {});
 
+  // A saved Food without calories is looked up again before a recipe can count it.
+  async function completeIngredient(food: Food) {
+    let product: UnknownProduct = food;
+    if (food.barcode) {
+      // Another food opened meanwhile keeps the modal.
+      const opened = disposeIngredient;
+      try {
+        const found = await foodsApi.barcode(food.barcode);
+        if (isLive() && disposeIngredient === opened) showIngredientModal(found.food);
+        return;
+      } catch (error) {
+        if (disposeIngredient !== opened) return;
+        if (error instanceof NutritionNotKnownError) product = { ...error.product, name: error.product.name || food.name };
+      }
+    }
+    enterIngredientFromLabel(product);
+  }
+
+  function enterIngredientFromLabel(product: UnknownProduct) {
+    if (!isLive()) return;
+    disposeIngredient?.();
+    editedIngredient = undefined;
+    const modal = find('ing-modal');
+    const events = new AbortController();
+    const retire = () => {
+      events.abort();
+      disposeForm();
+    };
+    const close = () => {
+      retire();
+      modal.classList.add('hidden');
+    };
+    find('ing-modal-name').textContent = 'New food';
+    const disposeForm = mountLogFoodFormSession(find('ing-modal-body'), {
+      kind: 'custom', product, isParentLive: isLive, onCancel: close,
+      onCreated: food => {
+        // The food is saved either way. Only the form still on screen opens it.
+        if (disposeIngredient !== retire || events.signal.aborted) return;
+        retire();
+        showIngredientModal(food);
+      },
+    });
+    find('ing-modal-close').addEventListener('click', () => { if (isLive()) close(); }, { signal: events.signal });
+    disposeIngredient = retire;
+    modal.classList.remove('hidden');
+  }
 
   on(find('back-btn'), 'click', () => navigate('#/recipes'));
 
@@ -261,6 +322,8 @@ export function mountRecipeEditor(root: HTMLElement, recipeId: 'new' | number): 
         <div class="modal-macro"><strong>${perServing.proteinG}g</strong> protein</div>
         <div class="modal-macro"><strong>${perServing.fatG}g</strong> fat</div>
       </div>
+      ${mode === 'ingredients' && ingredients.some(ing => unknownMacros(ing.food).length)
+        ? '<p class="text-muted not-known-note" role="note">Some ingredient numbers are not known and count as 0, so this may be too low.</p>' : ''}
     `;
   }
 

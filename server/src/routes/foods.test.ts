@@ -197,8 +197,9 @@ it('serves the caller’s distinct, visible Entered Foods from all Meal history'
   const ids = history.foods.map((food: { id: number }) => food.id);
   expect(ids).not.toContain(unlogged.id);
   expect(ids).not.toContain(hidden.id);
+  expect(history.saved).toEqual([unlogged]);
   expect(await (await fetch(`${url}/entered`, { headers: { Authorization: `Bearer ${otherToken}` } })).json())
-    .toEqual({ userId: other, foods: [] });
+    .toEqual({ userId: other, foods: [], saved: [hidden] });
 });
 
 it('refuses to save an external food without a signed-in caller', async () => {
@@ -509,12 +510,12 @@ it('combines caller and unowned saved Foods with real external search candidates
     external: [
       {
         name: 'Combined external oats', brand: null, barcode: null, servingSize: 100, servingUnit: 'g',
-        calories: 0, carbsG: 0, proteinG: 0, fatG: 0, fiberG: 0, sugarG: 0,
+        calories: null, carbsG: null, proteinG: null, fatG: null, fiberG: null, sugarG: null,
         source: 'usda', sourceId: 'usda-combined',
       },
       {
         name: 'Combined external oats', brand: null, barcode: 'off-combined', servingSize: 100, servingUnit: 'g',
-        calories: 0, carbsG: 0, proteinG: 0, fatG: 0, fiberG: 0, sugarG: 0,
+        calories: null, carbsG: null, proteinG: null, fatG: null, fiberG: null, sugarG: null,
         source: 'openfoodfacts', sourceId: 'off-combined',
       },
     ],
@@ -537,7 +538,7 @@ it('returns only external candidates for unsigned search even when matching save
   expect(response.data.foods).toEqual([]);
   expect(response.data.external).toEqual([{
     name: 'Unsigned oats', brand: null, barcode: 'unsigned-external', servingSize: 100, servingUnit: 'g',
-    calories: 0, carbsG: 0, proteinG: 0, fatG: 0, fiberG: 0, sugarG: 0,
+    calories: null, carbsG: null, proteinG: null, fatG: null, fiberG: null, sugarG: null,
     source: 'openfoodfacts', sourceId: 'unsigned-external',
   }]);
 });
@@ -560,7 +561,7 @@ it('bypasses upstream lookup on empty queries for signed and unsigned callers', 
   expect(calls).toEqual([]);
 });
 
-it('preserves the distinct cold Open Food Facts barcode and warm persisted response shapes', async () => {
+it('returns the same stored Open Food Facts row on the first scan and later ones', async () => {
   const calls: string[] = [];
   stubUpstream(url => {
     calls.push(String(url));
@@ -572,14 +573,12 @@ it('preserves the distinct cold Open Food Facts barcode and warm persisted respo
   const cold = await getBarcode('880000000003', null);
   expect(cold.status).toBe(200);
   expect(cold.data.food).toEqual({
-    id: expect.any(Number), name: 'Precise peas', brand: null, barcode: '880000000003',
-    serving_size: 40.5, serving_unit: 'g', calories: 90.56, carbs_g: 0, protein_g: 6.123,
-    fat_g: 0, fiber_g: 0, sugar_g: 0, source: 'openfoodfacts', source_id: '880000000003',
+    id: expect.any(Number), user_id: null, name: 'Precise peas', brand: null, barcode: '880000000003',
+    serving_size: 40.5, serving_unit: 'g', calories: 90.6, carbs_g: 0, protein_g: 6.1,
+    fat_g: 0, fiber_g: 0, sugar_g: 0, source: 'openfoodfacts', source_id: '880000000003', measures: null,
+    not_known: 'carbs_g,fat_g,fiber_g,sugar_g', fetched_at: expect.any(String), created_at: expect.any(String),
   });
-  const warm = await getBarcode('880000000003', null);
-  expect(warm).toEqual({ status: 200, data: { food: {
-    ...cold.data.food, user_id: null, measures: null, created_at: expect.any(String),
-  } } });
+  expect(await getBarcode('880000000003', null)).toEqual(cold);
   expect(calls).toHaveLength(1);
 });
 
@@ -599,12 +598,10 @@ it('returns the first committed Food to both overlapping barcode lookups for the
   const cold = await second;
   pending[0](product('Slower candidate'));
   expect(cold).toMatchObject({ status: 200, data: { food: { name: 'First committed Food' } } });
-  expect(await first).toEqual({ status: 200, data: { food: {
-    ...cold.data.food, user_id: ada, measures: null, created_at: expect.any(String),
-  } } });
+  expect(await first).toEqual(cold);
 });
 
-it('keeps FatSecret cold array measures and cached string measures with a shared search token', async () => {
+it('stores FatSecret measures on the first scan and shares the search token', async () => {
   vi.stubEnv('FATSECRET_CLIENT_ID', 'route-client');
   vi.stubEnv('FATSECRET_CLIENT_SECRET', 'route-secret');
   const calls: string[] = [];
@@ -631,17 +628,15 @@ it('keeps FatSecret cold array measures and cached string measures with a shared
   const token = tokenFor(ada, 'fatsecret-cache@example.com', 'Ada');
   const cold = await getBarcode('880000000004', token);
   expect(cold).toEqual({ status: 200, data: { food: {
-    id: expect.any(Number), name: 'FatSecret beans', brand: null, barcode: '880000000004',
+    id: expect.any(Number), user_id: ada, name: 'FatSecret beans', brand: null, barcode: '880000000004',
     serving_size: 80, serving_unit: 'g', calories: 91, carbs_g: 12.3, protein_g: 6.1,
     fat_g: 1.3, fiber_g: 4, sugar_g: 2, source: 'fatsecret', source_id: 'fs-route',
-    measures: [{ label: '1/2 cup', gramWeight: 80 }],
+    measures: '[{"label":"1/2 cup","gramWeight":80}]',
+    not_known: null, fetched_at: expect.any(String), created_at: expect.any(String),
   } } });
   expect(tokenRequests).toBe(1);
   calls.length = 0;
-  expect(await getBarcode('880000000004', token)).toEqual({ status: 200, data: { food: {
-    ...cold.data.food, user_id: ada, created_at: expect.any(String),
-    measures: '[{"label":"1/2 cup","gramWeight":80}]',
-  } } });
+  expect(await getBarcode('880000000004', token)).toEqual(cold);
   expect(calls).toEqual([]);
 });
 
@@ -656,4 +651,82 @@ it('returns partial external search and barcode not-found responses on upstream 
   expect(response.data.external).toHaveLength(1);
   expect(response.data.external[0]).toMatchObject({ source: 'usda', sourceId: 'rescue' });
   expect(await getBarcode('880000000005', null)).toEqual({ status: 404, data: { error: 'Product not found' } });
+});
+
+it('looks a blank saved barcode row up again and corrects it under the same id, leaving its meals alone', async () => {
+  const ada = addUser('blank-row@example.com', 'Ada');
+  const token = tokenFor(ada, 'blank-row@example.com', 'Ada');
+  const code = '880000000010';
+  const id = Number(getDb().prepare(`
+    INSERT INTO foods (user_id, name, barcode, serving_size, serving_unit, source, source_id)
+    VALUES (?, 'Peas as logged', ?, 100, 'g', 'openfoodfacts', ?)
+  `).run(ada, code, code).lastInsertRowid);
+  const meal = getDb().prepare(`
+    INSERT INTO meal_logs (user_id, date, meal_type, food_id, servings, calories) VALUES (?, '2026-01-01', 'lunch', ?, 2, 0)
+  `).run(ada, id).lastInsertRowid;
+  const readMeal = () => getDb().prepare('SELECT * FROM meal_logs WHERE id = ?').get(meal);
+  const before = readMeal();
+
+  // While nobody knows the numbers the row stays as it was and the scan says so.
+  stubUpstream(() => upstream({ status: 1, product: { product_name: 'Upstream peas', brands: 'Pod', serving_quantity: 80 } }));
+  expect(await getBarcode(code, token)).toEqual({ status: 404, data: {
+    error: 'We found the product but not its nutrition',
+    product: { name: 'Upstream peas', brand: 'Pod', barcode: code, servingSize: 80, servingUnit: 'g' },
+  } });
+
+  stubUpstream(() => product('Upstream peas'));
+  const corrected = await getBarcode(code, token);
+  // 90 kcal per 80 g, kept in the 100 g serving the meal was counted in.
+  expect(corrected).toMatchObject({ status: 200, data: { food: {
+    id, name: 'Peas as logged', brand: 'Pod', serving_size: 100, serving_unit: 'g', calories: 112.5, carbs_g: 15, not_known: null,
+  } } });
+  expect(readMeal()).toEqual(before);
+
+  stubUpstream(() => { throw new Error('upstream should not be read'); });
+  expect(await getBarcode(code, token)).toEqual(corrected);
+});
+
+it('does not save a product whose nutrition nobody knows', async () => {
+  stubUpstream(() => upstream({ status: 1, product: { product_name: 'Mystery bar' } }));
+  const before = getDb().prepare('SELECT COUNT(*) AS rows FROM foods').get();
+  expect(await getBarcode('880000000011', null)).toMatchObject({ status: 404, data: { product: { name: 'Mystery bar' } } });
+  expect(getDb().prepare('SELECT COUNT(*) AS rows FROM foods').get()).toEqual(before);
+});
+
+it('fetches a shared FatSecret barcode row again after 24 hours, in place, and never expires a user’s own', async () => {
+  vi.stubEnv('FATSECRET_CLIENT_ID', 'expiry-client');
+  vi.stubEnv('FATSECRET_CLIENT_SECRET', 'expiry-secret');
+  let calories = '100';
+  let answers = true;
+  let lookups = 0;
+  stubUpstream(url => {
+    if (url.hostname === 'oauth.fatsecret.com') return upstream({ access_token: 'expiry-token', expires_in: 3600 });
+    if (url.hostname !== 'platform.fatsecret.com' || !answers) return upstream({ status: 0 });
+    if (url.searchParams.get('method') === 'food.find_id_for_barcode') {
+      lookups++;
+      return upstream({ food_id: { value: 'fs-expiry' } });
+    }
+    return upstream({ food: { food_id: 'fs-expiry', food_name: 'Expiring beans', servings: { serving: {
+      serving_description: '1/2 cup', metric_serving_amount: '80', metric_serving_unit: 'g',
+      calories, carbohydrate: '15', protein: '7', fat: '1',
+    } } } });
+  });
+  const code = '880000000012';
+  const ada = addUser('fatsecret-expiry@example.com', 'Ada');
+  const token = tokenFor(ada, 'fatsecret-expiry@example.com', 'Ada');
+  const shared = (await getBarcode(code, null)).data.food;
+  const owned = (await getBarcode(code, token)).data.food;
+  await getBarcode(code, null);
+  expect(lookups).toBe(2);
+
+  getDb().prepare("UPDATE foods SET fetched_at = datetime('now', '-25 hours') WHERE id IN (?, ?)").run(shared.id, owned.id);
+  answers = false;
+  expect((await getBarcode(code, null)).status).toBe(404);
+  expect((await search('Expiring', token)).data.foods.map((food: { id: number }) => food.id)).toEqual([owned.id]);
+
+  answers = true;
+  calories = '110';
+  expect((await getBarcode(code, null)).data.food).toMatchObject({ id: shared.id, calories: 110 });
+  expect((await getBarcode(code, token)).data.food).toMatchObject({ id: owned.id, calories: 100 });
+  expect(lookups).toBe(3);
 });

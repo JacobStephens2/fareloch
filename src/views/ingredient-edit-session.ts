@@ -2,7 +2,8 @@ import { createMountedLifetime } from '../mounted-lifetime';
 import type { Food } from '../types';
 import { mountFoodQuantitySelection } from './food-quantity-selection';
 
-type IngredientFood = Pick<Food, 'name' | 'brand' | 'serving_size' | 'serving_unit' | 'calories' | 'carbs_g' | 'protein_g' | 'fat_g' | 'measures'>;
+type IngredientFood = Pick<Food, 'name' | 'brand' | 'serving_size' | 'serving_unit' | 'calories' | 'carbs_g' | 'protein_g' | 'fat_g' | 'measures' | 'not_known'>
+  & Partial<Pick<Food, 'source' | 'fetched_at' | 'sugar_g'>>;
 type IngredientSelection = { kind: 'add' } | {
   kind: 'edit';
   servings: number;

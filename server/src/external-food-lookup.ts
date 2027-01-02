@@ -1,3 +1,7 @@
+import {
+  hasAllMacros, roundFacts, scaleFacts, settlePer100, type NutritionFacts,
+} from './nutrition.js';
+
 type FoodMeasure = { label: string; gramWeight: number };
 
 export interface ExternalFoodCandidate {
@@ -6,12 +10,13 @@ export interface ExternalFoodCandidate {
   barcode: string | null;
   servingSize: number;
   servingUnit: string;
-  calories: number;
-  carbsG: number;
-  proteinG: number;
-  fatG: number;
-  fiberG: number;
-  sugarG: number;
+  // null: the source does not know this number.
+  calories: number | null;
+  carbsG: number | null;
+  proteinG: number | null;
+  fatG: number | null;
+  fiberG: number | null;
+  sugarG: number | null;
   source: 'openfoodfacts' | 'usda' | 'fatsecret';
   sourceId: string | null;
   measures?: FoodMeasure[];
@@ -23,15 +28,129 @@ export interface ExternalBarcodeCandidate {
   barcode: string;
   serving_size: number;
   serving_unit: string;
-  calories: number;
-  carbs_g: number;
-  protein_g: number;
-  fat_g: number;
-  fiber_g: number;
-  sugar_g: number;
+  calories: number | null;
+  carbs_g: number | null;
+  protein_g: number | null;
+  fat_g: number | null;
+  fiber_g: number | null;
+  sugar_g: number | null;
   source: 'openfoodfacts' | 'fatsecret';
   source_id: string | null;
   measures?: FoodMeasure[];
+}
+
+const GRAMS_PER_OUNCE = 28.3495;
+const KILOJOULES_PER_KCAL = 4.184;
+
+// Providers send numbers as numbers or text, and leave out what they do not know.
+function known(value: unknown): number | null {
+  if (typeof value !== 'number' && (typeof value !== 'string' || !value.trim())) return null;
+  const parsed = Number(value);
+  return Number.isFinite(parsed) ? parsed : null;
+}
+
+function firstKnown(...values: (number | null)[]): number | null {
+  return values.find(value => value !== null) ?? null;
+}
+
+// The serving in grams or millilitres. Without a usable one, a food is shown per 100 g.
+function metricServing(size: unknown, unit: unknown): { size: number; unit: 'g' | 'ml'; stated: boolean } {
+  const amount = known(size) ?? 0;
+  const name = typeof unit === 'string' ? unit.trim().toLowerCase() : '';
+  const liquid = ['ml', 'mlt', 'milliliter', 'millilitre'].includes(name);
+  if (amount > 0) {
+    if (liquid) return { size: amount, unit: 'ml', stated: true };
+    if (['', 'g', 'gm', 'grm', 'gram', 'grams'].includes(name)) return { size: amount, unit: 'g', stated: true };
+    if (['oz', 'onz'].includes(name)) return { size: Math.round(amount * GRAMS_PER_OUNCE * 10) / 10, unit: 'g', stated: true };
+  }
+  return { size: 100, unit: liquid ? 'ml' : 'g', stated: false };
+}
+
+function openFoodFactsServing(p: any) {
+  const serving = metricServing(p.serving_quantity, p.serving_quantity_unit);
+  const n = p.nutriments || {};
+  // Everything is read per 100 g or ml. A per-serving number is only a second way to learn the same value.
+  const per100 = (name: string) => {
+    const perServing = serving.stated ? known(n[`${name}_serving`]) : null;
+    return firstKnown(known(n[`${name}_100g`]), perServing === null ? null : perServing / serving.size * 100);
+  };
+  const kilojoules = firstKnown(per100('energy-kj'), per100('energy'));
+  const facts = settlePer100({
+    calories: firstKnown(per100('energy-kcal'), kilojoules === null ? null : kilojoules / KILOJOULES_PER_KCAL),
+    carbsG: per100('carbohydrates'),
+    proteinG: per100('proteins'),
+    fatG: per100('fat'),
+    fiberG: per100('fiber'),
+    sugarG: per100('sugars'),
+  }, {
+    name: p.product_name || '',
+    liquid: serving.unit === 'ml',
+    alcoholG: (per100('alcohol') ?? 0) * 0.789, // Open Food Facts gives alcohol by volume.
+    polyolsG: per100('polyols') ?? 0,
+  });
+  return { serving, facts: scaleFacts(facts, serving.size / 100) };
+}
+
+type UsdaNutrient = { nutrientName?: string; nutrientNumber?: string | number; unitName?: string; value?: unknown };
+
+function usdaServing(f: any) {
+  const serving = metricServing(f.servingSize, f.servingSizeUnit);
+  const nutrients: UsdaNutrient[] = f.foodNutrients || [];
+  const isKilojoules = (n: UsdaNutrient) => n.unitName?.toLowerCase() === 'kj' || String(n.nutrientNumber) === '268';
+  const value = (matches: (n: UsdaNutrient) => boolean) => {
+    const values = nutrients.filter(matches).map(n => known(n.value)).filter(amount => amount !== null);
+    return values.find(amount => amount !== 0) ?? values[0] ?? null;
+  };
+  const named = (name: string) => value(n => n.nutrientName === name);
+  const kilojoules = value(n => n.nutrientName === 'Energy' && isKilojoules(n));
+  // Foundation foods often list only the Atwater energies, which are kcal too.
+  const kcal = firstKnown(
+    value(n => n.nutrientName === 'Energy' && !isKilojoules(n)),
+    named('Energy (Atwater Specific Factors)'),
+    named('Energy (Atwater General Factors)'),
+  );
+  // USDA search reports every data type, branded foods included, per 100 g or 100 ml.
+  const facts = settlePer100({
+    calories: firstKnown(kcal, kilojoules === null ? null : kilojoules / KILOJOULES_PER_KCAL),
+    carbsG: named('Carbohydrate, by difference'),
+    proteinG: named('Protein'),
+    fatG: named('Total lipid (fat)'),
+    fiberG: named('Fiber, total dietary'),
+    sugarG: value(n => n.nutrientName === 'Sugars, total including NLEA' || n.nutrientName === 'Total Sugars'),
+  }, {
+    name: f.description || '',
+    liquid: serving.unit === 'ml',
+    alcoholG: named('Alcohol, ethyl') ?? 0,
+    // USDA works out its own foods' energy with factors for each food. Only label data needs the test.
+    checkEnergy: f.dataType === 'Branded',
+  });
+  return { serving, facts: scaleFacts(facts, serving.size / 100) };
+}
+
+function fatSecretServingFacts(serving: any): NutritionFacts {
+  const facts: NutritionFacts = {
+    calories: known(serving.calories), carbsG: known(serving.carbohydrate), proteinG: known(serving.protein),
+    fatG: known(serving.fat), fiberG: known(serving.fiber), sugarG: known(serving.sugar),
+  };
+  const metric = metricServing(serving.metric_serving_amount, serving.metric_serving_unit);
+  // Without a weight there is no per-100 figure to test, so only the missing energy is filled in.
+  const factor = metric.stated ? 100 / metric.size : 0.01;
+  // FatSecret lists no alcohol, so its energy cannot be tested against the macros.
+  return scaleFacts(settlePer100(scaleFacts(facts, factor), { liquid: metric.unit === 'ml', checkEnergy: false }), 1 / factor);
+}
+
+function barcodeFacts(facts: NutritionFacts) {
+  const { calories, carbsG, proteinG, fatG, fiberG, sugarG } = roundFacts(facts, 'stored');
+  return { calories, carbs_g: carbsG, protein_g: proteinG, fat_g: fatG, fiber_g: fiberG, sugar_g: sugarG };
+}
+
+// Which barcode answer to trust: whole and not all zero, then a whole all-zero one, then known energy, then a bare name.
+function barcodeAnswerRank(food: ExternalBarcodeCandidate): number {
+  if (food.calories === null) return 0;
+  if (!hasAllMacros({
+    calories: food.calories, carbsG: food.carbs_g, proteinG: food.protein_g, fatG: food.fat_g, fiberG: null, sugarG: null,
+  })) return 1;
+  return food.calories || food.carbs_g || food.protein_g || food.fat_g ? 3 : 2;
 }
 
 // Construct once in production so search and barcode share the token lifetime.
@@ -127,19 +246,14 @@ export function createExternalFoodLookup(request: typeof fetch): {
         const data = await response.json();
         if (data.status === 1 && data.product) {
           const p = data.product;
-          const nutriments = p.nutriments || {};
+          const { serving, facts } = openFoodFactsServing(p);
           food = {
             name: p.product_name || 'Unknown Product',
             brand: p.brands || null,
             barcode: code,
-            serving_size: parseFloat(p.serving_quantity) || 100,
-            serving_unit: p.serving_quantity_unit || 'g',
-            calories: nutriments['energy-kcal_serving'] || nutriments['energy-kcal_100g'] || 0,
-            carbs_g: nutriments.carbohydrates_serving || nutriments.carbohydrates_100g || 0,
-            protein_g: nutriments.proteins_serving || nutriments.proteins_100g || 0,
-            fat_g: nutriments.fat_serving || nutriments.fat_100g || 0,
-            fiber_g: nutriments.fiber_serving || nutriments.fiber_100g || 0,
-            sugar_g: nutriments.sugars_serving || nutriments.sugars_100g || 0,
+            serving_size: serving.size,
+            serving_unit: serving.unit,
+            ...barcodeFacts(facts),
             source: 'openfoodfacts',
             source_id: code,
           };
@@ -149,9 +263,11 @@ export function createExternalFoodLookup(request: typeof fetch): {
       // Open Food Facts failed, will try FatSecret
     }
 
-    // Fall back to FatSecret barcode lookup
-    if (!food) {
-      food = await barcodeFatSecret(code);
+    // An answer with gaps, or with nothing but zeros, is only used when FatSecret has no better one.
+    // With no numbers anywhere, the product is still returned so its name can be offered.
+    if (!food || barcodeAnswerRank(food) < 3) {
+      const fallback = await barcodeFatSecret(code);
+      if (fallback && (!food || barcodeAnswerRank(fallback) > barcodeAnswerRank(food))) food = fallback;
     }
     return food;
   }
@@ -166,19 +282,14 @@ export function createExternalFoodLookup(request: typeof fetch): {
       return (data.products || [])
         .filter((p: any) => p.product_name)
         .map((p: any) => {
-          const n = p.nutriments || {};
+          const { serving, facts } = openFoodFactsServing(p);
           return {
             name: p.product_name,
             brand: p.brands || null,
             barcode: p.code || null,
-            servingSize: parseFloat(p.serving_quantity) || 100,
-            servingUnit: p.serving_quantity_unit || 'g',
-            calories: Math.round(n['energy-kcal_serving'] || n['energy-kcal_100g'] || 0),
-            carbsG: Math.round((n.carbohydrates_serving || n.carbohydrates_100g || 0) * 10) / 10,
-            proteinG: Math.round((n.proteins_serving || n.proteins_100g || 0) * 10) / 10,
-            fatG: Math.round((n.fat_serving || n.fat_100g || 0) * 10) / 10,
-            fiberG: Math.round((n.fiber_serving || n.fiber_100g || 0) * 10) / 10,
-            sugarG: Math.round((n.sugars_serving || n.sugars_100g || 0) * 10) / 10,
+            servingSize: serving.size,
+            servingUnit: serving.unit,
+            ...roundFacts(facts, 'display'),
             source: 'openfoodfacts',
             sourceId: p.code || null,
           };
@@ -197,31 +308,15 @@ export function createExternalFoodLookup(request: typeof fetch): {
       if (!response.ok) return [];
       const data = await response.json();
       return (data.foods || []).map((f: any) => {
-        // Nutrients are per 100g for SR Legacy / Survey, per serving for Branded
-        const get = (name: string) => {
-          const n = (f.foodNutrients || []).find((n: any) => n.nutrientName === name);
-          return n ? Math.round(n.value * 10) / 10 : 0;
-        };
-
         const isBranded = f.dataType === 'Branded';
-        const servingSize = f.servingSize || 100;
-        const servingUnit = f.servingSizeUnit || 'g';
-
-        // For non-branded, nutrients are per 100g — scale to default serving
-        const scale = isBranded ? 1 : servingSize / 100;
-        const cal = Math.round(get('Energy') * scale);
-        const carbs = Math.round(get('Carbohydrate, by difference') * scale * 10) / 10;
-        const protein = Math.round(get('Protein') * scale * 10) / 10;
-        const fat = Math.round(get('Total lipid (fat)') * scale * 10) / 10;
-        const fiber = Math.round(get('Fiber, total dietary') * scale * 10) / 10;
-        const sugar = Math.round((get('Sugars, total including NLEA') || get('Total Sugars')) * scale * 10) / 10;
+        const { serving, facts } = usdaServing(f);
 
         // Build measures array from foodMeasures and householdServingFullText
         const measures: { label: string; gramWeight: number }[] = [];
 
         // Default serving
-        if (isBranded && f.householdServingFullText) {
-          measures.push({ label: f.householdServingFullText, gramWeight: servingSize });
+        if (isBranded && f.householdServingFullText && serving.stated) {
+          measures.push({ label: f.householdServingFullText, gramWeight: serving.size });
         }
 
         // FNDDS / SR Legacy measures
@@ -237,14 +332,9 @@ export function createExternalFoodLookup(request: typeof fetch): {
           name: f.description || 'Unknown',
           brand: f.brandName || f.brandOwner || null,
           barcode: f.gtinUpc || null,
-          servingSize,
-          servingUnit,
-          calories: cal,
-          carbsG: carbs,
-          proteinG: protein,
-          fatG: fat,
-          fiberG: fiber,
-          sugarG: sugar,
+          servingSize: serving.size,
+          servingUnit: serving.unit,
+          ...roundFacts(facts, 'display'),
           source: 'usda',
           sourceId: String(f.fdcId),
           measures: measures.length > 0 ? measures : undefined,
@@ -300,12 +390,7 @@ export function createExternalFoodLookup(request: typeof fetch): {
         barcode: null,
         servingSize,
         servingUnit,
-        calories: Math.round(parseFloat(defaultServing.calories) || 0),
-        carbsG: Math.round((parseFloat(defaultServing.carbohydrate) || 0) * 10) / 10,
-        proteinG: Math.round((parseFloat(defaultServing.protein) || 0) * 10) / 10,
-        fatG: Math.round((parseFloat(defaultServing.fat) || 0) * 10) / 10,
-        fiberG: Math.round((parseFloat(defaultServing.fiber) || 0) * 10) / 10,
-        sugarG: Math.round((parseFloat(defaultServing.sugar) || 0) * 10) / 10,
+        ...roundFacts(fatSecretServingFacts(defaultServing), 'display'),
         source: 'fatsecret',
         sourceId: String(food.food_id),
         measures: measures.length > 0 ? measures : undefined,

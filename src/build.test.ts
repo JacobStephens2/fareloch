@@ -1,7 +1,7 @@
 // @vitest-environment node
 import { expect, it } from 'vitest';
 import { spawnSync } from 'node:child_process';
-import { cp, mkdir, mkdtemp, readFile, readdir, rm, symlink } from 'node:fs/promises';
+import { cp, mkdir, mkdtemp, readFile, readdir, rm, symlink, writeFile } from 'node:fs/promises';
 import { createRequire } from 'node:module';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -18,6 +18,8 @@ it('builds web PWA and native assets without the test runner installed', async (
       await cp(join(root, path), join(stage, path), { recursive: true });
     }
 
+    await mkdir(join(stage, 'public/foods-pack'), { recursive: true });
+    await writeFile(join(stage, 'public/foods-pack/standalone.js'), '// a pack left in public for development');
     await mkdir(join(stage, 'node_modules'));
     for (const entry of await readdir(join(root, 'node_modules'))) {
       if (entry !== 'vitest') {
@@ -37,18 +39,20 @@ it('builds web PWA and native assets without the test runner installed', async (
     expect(await readFile(join(stage, 'dist/index.html'), 'utf8')).not.toContain('registerSW.js');
     const serviceWorker = await readFile(join(stage, 'dist/sw.js'), 'utf8');
     const matchesApiCache: Array<(request: { url: URL }) => boolean> = [];
+    const precached: string[] = [];
+    const denied: RegExp[] = [];
     class WorkboxHandler {}
     runInNewContext(serviceWorker, {
       self: { define() {}, skipWaiting() {} },
       define: (_modules: string[], register: (workbox: object) => void) => register({
         clientsClaim() {},
-        precacheAndRoute() {},
+        precacheAndRoute: (entries: { url: string }[]) => { precached.push(...entries.map(entry => entry.url)); },
         cleanupOutdatedCaches() {},
         createHandlerBoundToURL() {},
         registerRoute: (match: (request: { url: URL }) => boolean, _handler: unknown, method?: string) => {
           if (method === 'GET') matchesApiCache.push(match);
         },
-        NavigationRoute: WorkboxHandler,
+        NavigationRoute: class { constructor(_handler: unknown, options: { denylist: RegExp[] }) { denied.push(...options.denylist); } },
         NetworkFirst: WorkboxHandler,
         ExpirationPlugin: WorkboxHandler,
       }),
@@ -60,6 +64,11 @@ it('builds web PWA and native assets without the test runner installed', async (
     ]) {
       expect(caches(path), path).toBe(false);
     }
+    // The Food pack is neither precached, cached as API data, nor answered with the app's page.
+    expect(caches('/foods-pack/manifest.json')).toBe(false);
+    expect(precached).toContain('index.html');
+    expect(precached.filter(url => url.includes('foods-pack'))).toEqual([]);
+    expect(denied.some(pattern => pattern.test('/foods-pack/manifest.json'))).toBe(true);
 
     const androidBuild = spawnSync('npm', ['run', 'build:android'], {
       cwd: stage,

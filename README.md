@@ -1,6 +1,6 @@
 # Fareloch
 
-A self-hosted PWA for tracking daily macronutrients and calories. Meal logging, food search via Open Food Facts and USDA, barcode scanning, recipe management, weight tracking, and CSV export.
+A self-hosted PWA for tracking daily macronutrients and calories. Meal logging, food search on the phone or online, barcode scanning, recipe management, weight tracking, and CSV export.
 
 Your food. Your targets. Your data.
 
@@ -12,9 +12,11 @@ The legacy address [macros.stephens.page](https://macros.stephens.page) still wo
 
 - **Daily macro dashboard** — calorie ring, carbs/protein/fat progress bars with remaining totals, per-meal targets with color coding
 - **Meal logging** — breakfast, lunch, dinner, snacks with per-meal subtotals
-- **Food search** — combo search across Open Food Facts and USDA FoodData Central APIs
+- **Food search** — answers as you type from Fareloch's own food pack, then online from Open Food Facts, USDA FoodData Central and FatSecret when needed
+- **Foods on this phone** — download the food pack in Settings to search and scan without a signal
 - **Barcode scanner** — scan packaged foods using device camera
 - **Photo logging** — take or select a food photo, correct estimated portions and nutrition, then add reviewed foods together. Requires a verified account and a configured server. See [photo logging](docs/photo-logging.md) and [administrator setup](DEPLOYMENT.md#photo-logging-and-administration).
+- **Honest gaps** — a number nobody knows is shown as not known, never as 0
 - **Custom foods** — create your own foods with manual macro entry, auto-calculated calories
 - **Recipes** — build from ingredients or enter macros manually, custom serving units
 - **Weight tracking** - log weight and optional navel waist circumference, with a trend chart and a personal Waist-Thermostat ceiling
@@ -118,6 +120,20 @@ See the [production deployment guide](DEPLOYMENT.md#deploy-steps) for the automa
 ./deploy-server.sh
 ```
 
+## Food data
+
+| Source | Used for | Terms |
+|---|---|---|
+| [Open Food Facts](https://world.openfoodfacts.org) | Packaged foods, in the food pack and online | [Open Database Licence](https://opendatacommons.org/licenses/odbl/1-0/): credit it, and share databases made from it on the same terms |
+| [USDA FoodData Central](https://fdc.nal.usda.gov) | Ordinary and branded foods, in the food pack and online | Public domain (CC0); USDA asks to be cited |
+| [FatSecret Platform](https://platform.fatsecret.com) | Online search and barcodes only | Its data may not be kept beyond 24 hours by default, so it is never in the food pack |
+
+The food pack (`/foods-pack/`) is a database derived from Open Food Facts and is
+offered under the Open Database Licence. It is not in this repository. See
+[ADR 0006](./docs/adr/0006-on-device-food-pack.md) for how the app uses it and
+[DEPLOYMENT.md](./DEPLOYMENT.md#food-pack) for how it is published.
+
 ## License
 
-Personal project. Not licensed for redistribution.
+Personal project. The code is not licensed for redistribution. The food pack has
+its own licence, above.

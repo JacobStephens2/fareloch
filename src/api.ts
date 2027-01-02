@@ -1,8 +1,13 @@
-import type { User, Food, ExternalFood, MealLog, WeightLog, WeightLogInput } from './types';
+import type { User, Food, NewFood, ExternalFood, UnknownProduct, MealLog, WeightLog, WeightLogInput } from './types';
 import type { DailyCheckKey } from '../server/src/daily-checks';
 import type { WeightHistory } from '../server/src/weight-measurement';
-import { readEnteredFoodCache, refreshEnteredFoodCache } from './entered-food-cache';
-import { request, requestNoAuthRedirect, setToken } from './api-request';
+import { readEnteredFoodCache, readSavedFoodCache, refreshEnteredFoodCache } from './entered-food-cache';
+import { ApiError, request, requestNoAuthRedirect, setToken } from './api-request';
+import { FoodNotSavedError, NutritionNotKnownError } from './barcode-errors';
+import { externalNumbers } from './known-nutrition';
+import { packFoodToExternal, sameBarcode } from './pack-foods';
+import { phoneFoods } from './phone-foods';
+import { hasAllMacros } from '../server/src/nutrition';
 import { state } from './state';
 import {
   isGuestMode,
@@ -112,6 +117,43 @@ async function refreshAfterMealChange<T>(write: Promise<T>): Promise<T> {
   return saved;
 }
 
+function savedOnDevice(): Food[] {
+  if (isGuestMode()) return localFoods.all();
+  const userId = state.user?.id;
+  return userId === undefined ? [] : [...readEnteredFoodCache(userId), ...readSavedFoodCache(userId)];
+}
+
+async function scanOnline(code: string): Promise<{ food: Food }> {
+  const path = `/foods/barcode/${code}`;
+  if (!isGuestMode()) return request<{ food: Food }>(path);
+  const { food } = await requestNoAuthRedirect<{ food: Food }>(path);
+  // Save to local-db so it can be referenced when logging meals
+  return localFoods.saveExternalToLocal({
+    name: food.name,
+    brand: food.brand,
+    barcode: food.barcode,
+    servingSize: food.serving_size,
+    servingUnit: food.serving_unit,
+    ...externalNumbers(food),
+    source: food.source,
+    sourceId: food.source_id,
+    measures: food.measures ? JSON.parse(food.measures) : undefined,
+  });
+}
+
+async function saveScanned(product: ExternalFood): Promise<{ food: Food }> {
+  try {
+    return await foods.saveExternal(product);
+  } catch {
+    throw new FoodNotSavedError(product.name);
+  }
+}
+
+function productWithoutNutrition(error: unknown): UnknownProduct | undefined {
+  const data = error instanceof ApiError ? error.data as { product?: UnknownProduct } | null : null;
+  return data?.product;
+}
+
 // Foods
 // Search and barcode hit the server, including when the caller is not signed in.
 // Saving an external food on the server requires a signed-in caller.
@@ -122,6 +164,9 @@ export const foods = {
     const userId = state.user?.id;
     return userId === undefined ? [] : matchLocalFoods(readEnteredFoodCache(userId), q);
   },
+
+  // The Saved Foods this device already knows about, without asking the server.
+  saved: (q: string): Food[] => matchLocalFoods(savedOnDevice(), q),
 
   refreshEntered: async () => {
     const userId = signedInAccount();
@@ -152,36 +197,28 @@ export const foods = {
     }
   },
 
-  barcode: async (code: string) => {
-    if (isGuestMode()) {
-      const result = await requestNoAuthRedirect<{ food: Food }>(`/foods/barcode/${code}`);
-      // Save to local-db so it can be referenced when logging meals
-      const saved = await localFoods.saveExternalToLocal({
-        name: result.food.name,
-        brand: result.food.brand,
-        barcode: result.food.barcode,
-        servingSize: result.food.serving_size,
-        servingUnit: result.food.serving_unit,
-        calories: result.food.calories,
-        carbsG: result.food.carbs_g,
-        proteinG: result.food.protein_g,
-        fatG: result.food.fat_g,
-        fiberG: result.food.fiber_g,
-        sugarG: result.food.sugar_g,
-        source: result.food.source,
-        sourceId: result.food.source_id,
-        measures: result.food.measures ? JSON.parse(result.food.measures) : undefined,
-      });
-      return saved;
+  // Asks what is nearest first: a food the user typed in, then the Food pack, then the server.
+  barcode: async (code: string): Promise<{ food: Food }> => {
+    const typedIn = savedOnDevice().find(food => food.source === 'manual' && sameBarcode(food.barcode, code));
+    if (typedIn) return { food: typedIn };
+
+    const packed = await phoneFoods.barcode(code).catch(() => null);
+    const product = packed && { ...packFoodToExternal(packed), barcode: code };
+    if (product && hasAllMacros(product)) return saveScanned(product);
+    try {
+      return await scanOnline(code);
+    } catch (error) {
+      if (product && product.calories !== null) return saveScanned(product);
+      const named = productWithoutNutrition(error) ?? product;
+      throw named ? new NutritionNotKnownError(named) : error;
     }
-    return request<{ food: Food }>(`/foods/barcode/${code}`);
   },
 
   recent: () => (isGuestMode() ? localFoods.recent() : request<{ foods: Food[] }>('/foods/recent')),
 
   custom: () => (isGuestMode() ? localFoods.custom() : request<{ foods: Food[] }>('/foods/custom')),
 
-  create: (data: Partial<Food>) =>
+  create: (data: NewFood) =>
     isGuestMode()
       ? localFoods.create(data)
       : request<{ food: Food }>('/foods', {

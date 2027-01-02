@@ -7,10 +7,13 @@ import { createMountedLifetime } from '../mounted-lifetime';
 import { setTheme, type ThemePref } from '../theme';
 import { clearGuestData } from '../local-db';
 import { navigate } from '../router';
+import { phoneFoods } from '../phone-foods';
+import { mountPhoneFoods } from './phone-foods-session';
 
 export function mountSettingsSession(root: HTMLElement, guest: boolean): () => void {
   const timers = new Map<HTMLElement, ReturnType<typeof setTimeout>>();
   let logoutPending = false;
+  let disposePhoneFoods: (() => void) | undefined;
   const forms = [...root.querySelectorAll('#profile-form, #targets-form, #workout-targets-form, #password-form')];
   const themeButtons = [...root.querySelectorAll<HTMLButtonElement>('.theme-option')];
   const exports = [
@@ -30,12 +33,15 @@ export function mountSettingsSession(root: HTMLElement, guest: boolean): () => v
       logoutButton,
     ],
     cleanup: () => {
+      disposePhoneFoods?.();
       timers.forEach(timer => clearTimeout(timer));
       timers.clear();
     },
   });
   const { isLive } = lifetime;
   if (!isLive()) return lifetime.dispose;
+  const phoneFoodsHost = root.querySelector<HTMLElement>('#phone-foods');
+  if (phoneFoodsHost) disposePhoneFoods = mountPhoneFoods(phoneFoodsHost, { pack: phoneFoods, isParentLive: isLive });
   const find = <T extends HTMLElement = HTMLElement>(id: string) => root.querySelector<T>(`#${id}`)!;
   const input = (id: string) => find<HTMLInputElement>(id);
 

@@ -1,7 +1,7 @@
 import { validateInput } from '../agent-input.js';
 import { Router } from 'express';
 import { getDb } from '../db.js';
-import { getVisibleFood } from '../food-storage.js';
+import { getVisibleFood, unknownMacros } from '../food-storage.js';
 import { mealsForDate } from '../meal-log.js';
 import { requireAuth, requirePreviewAuth } from '../middleware/auth.js';
 import { rejectWrite, trackingWrite } from '../middleware/tracking-write.js';
@@ -91,6 +91,8 @@ router.post('/nutrition/preview', requirePreviewAuth, (req, res) => {
     return;
   }
   let perServing: Macros;
+  // Macros that are 0 here only because a food's own number is not known.
+  const notKnown = new Set<keyof Macros>();
   let scale = 1;
   if (foodId != null) {
     const food = Number.isSafeInteger(foodId) && getVisibleFood(db, userId, foodId);
@@ -103,10 +105,12 @@ router.post('/nutrition/preview', requirePreviewAuth, (req, res) => {
       scale = unitScale(selected.gramWeight, food.serving_size);
     }
     perServing = macrosOf(food);
+    unknownMacros(food).forEach(macro => notKnown.add(macro));
   } else if (recipeId != null) {
     const recipe = Number.isSafeInteger(recipeId) && resolveRecipeForMeal(db, userId, recipeId);
     if (!recipe || !recipe.perServing) { missing(); return; }
     perServing = recipe.perServing;
+    recipe.notKnown.forEach(macro => notKnown.add(macro));
   } else {
     const rows: IngredientRow[] = [];
     if (ingredients != null) {
@@ -116,6 +120,7 @@ router.post('/nutrition/preview', requirePreviewAuth, (req, res) => {
         const food = getVisibleFood(db, userId, entry.foodId);
         if (!food) { missing(); return; }
         rows.push({ food, servings: entry.servings ?? 1 });
+        if (calories == null) unknownMacros(food).forEach(macro => notKnown.add(macro));
       }
     } else if (!['calories', 'carbsG', 'proteinG', 'fatG'].some(key => req.body?.[key] != null)) {
       invalid();
@@ -131,7 +136,7 @@ router.post('/nutrition/preview', requirePreviewAuth, (req, res) => {
   const total = scaleMacros(perServing, servings);
   const display = recipeId == null ? total : scaleMacros(roundMacros(perServing, 'display'), servings);
   res.json({ servings, unitScale: scale, unitLabel: measure ?? null, perServing: roundMacros(perServing, 'display'),
-    display: roundMacros(display, 'display'), totals: roundMacros(total, 'stored') });
+    display: roundMacros(display, 'display'), totals: roundMacros(total, 'stored'), notKnown: [...notKnown] });
 });
 
 export default router;

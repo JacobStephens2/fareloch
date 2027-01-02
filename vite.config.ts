@@ -42,8 +42,10 @@ export default defineConfig(({ mode }) => ({
         skipWaiting: true,
         clientsClaim: true,
         globPatterns: ['**/*.{js,css,html,png,svg,woff2}'],
+        // The Food pack keeps its own files. It is far too big to precache, and a missing file must stay a 404.
+        globIgnores: ['foods-pack/**'],
         navigateFallback: '/index.html',
-        navigateFallbackDenylist: [/^\/api\//, /^\/(?:agents\.md|llms\.txt)(?:\?|$)/, /^\/about(?:\/|\?|$)/],
+        navigateFallbackDenylist: [/^\/foods-pack\//, /^\/api\//, /^\/(?:agents\.md|llms\.txt)(?:\?|$)/, /^\/about(?:\/|\?|$)/],
         // No runtime caching for /api/: every API read carries the caller's login, and
         // a shared cache would serve one account's data to the next.
       },

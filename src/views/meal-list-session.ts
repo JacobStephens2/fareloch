@@ -1,6 +1,7 @@
 import { meals } from '../api';
 import { cameraButton } from './photo-log';
 import { createMountedLifetime } from '../mounted-lifetime';
+import { parseSavedTime } from '../saved-time';
 import type { MealLog, MealType } from '../types';
 import { mealPulseStatus, mealTargets, totalMacros } from '../../server/src/nutrition';
 
@@ -65,7 +66,7 @@ export function mountMealListSession(container: HTMLElement, {
         const name = item.food_name || item.recipe_name || item.note || 'Quick entry';
         const displayServings = item.unit_scale ? item.servings / item.unit_scale : item.servings;
         const servingsLabel = displayServings !== 1 ? `${parseFloat(displayServings.toFixed(2))}x ` : '';
-        const timeStr = item.created_at ? new Date(item.created_at + 'Z').toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' }) : '';
+        const timeStr = parseSavedTime(item.created_at)?.toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' }) ?? '';
         mealItemText.set(item.id, { name: `${servingsLabel}${name}`, brand: item.food_brand });
         html += `
           <div class="meal-item-wrapper" data-id="${item.id}">

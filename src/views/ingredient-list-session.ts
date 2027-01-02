@@ -2,9 +2,11 @@ import { createMountedLifetime } from '../mounted-lifetime';
 import type { Food } from '../types';
 import { macrosOf, scaleMacros } from '../../server/src/nutrition';
 import { textSpan } from './food-search-text';
+import { isKnown, notKnownText, unknownMacros } from '../known-nutrition';
 
 type IngredientListEntry = {
-  food: Pick<Food, 'name' | 'serving_size' | 'serving_unit' | 'calories' | 'carbs_g' | 'protein_g' | 'fat_g'>;
+  food: Pick<Food, 'name' | 'serving_size' | 'serving_unit' | 'calories' | 'carbs_g' | 'protein_g' | 'fat_g' | 'not_known'>
+    & Partial<Pick<Food, 'source' | 'fetched_at' | 'sugar_g'>>;
   servings: number;
   unitLabel?: string;
 };
@@ -38,13 +40,15 @@ export function mountIngredientListSession<Entry extends IngredientListEntry>(co
     info.className = 'ingredient-info ingredient-clickable';
     info.dataset.idx = String(index);
     info.append(textSpan('ingredient-name', food.name), textSpan('ingredient-unit', unit));
+    const notKnown = notKnownText(unknownMacros(food), true);
+    if (notKnown) info.append(textSpan('ingredient-unit', notKnown));
     element.appendChild(info);
     element.insertAdjacentHTML('beforeend', `
       <div class="ingredient-macros">
-        <span class="macro-chip chip-calories">${Math.round(macros.calories)}</span>
-        <span class="macro-chip chip-carbs">${Math.round(macros.carbsG)}c</span>
-        <span class="macro-chip chip-protein">${Math.round(macros.proteinG)}p</span>
-        <span class="macro-chip chip-fat">${Math.round(macros.fatG)}f</span>
+        ${isKnown(food, 'calories') ? `<span class="macro-chip chip-calories">${Math.round(macros.calories)}</span>` : ''}
+        ${isKnown(food, 'carbs_g') ? `<span class="macro-chip chip-carbs">${Math.round(macros.carbsG)}c</span>` : ''}
+        ${isKnown(food, 'protein_g') ? `<span class="macro-chip chip-protein">${Math.round(macros.proteinG)}p</span>` : ''}
+        ${isKnown(food, 'fat_g') ? `<span class="macro-chip chip-fat">${Math.round(macros.fatG)}f</span>` : ''}
       </div>
       <button type="button" class="btn-icon btn-remove-ing" data-idx="${index}">&times;</button>
     `);

@@ -1,19 +1,21 @@
 import { foods, meals } from '../api';
 import { createMountedLifetime } from '../mounted-lifetime';
-import type { Food, MealType } from '../types';
+import type { Food, MealType, UnknownProduct } from '../types';
+import type { Macros } from '../../server/src/nutrition';
 import { mountMacrosEntry } from './macros-entry';
 
 type FormOptions = {
-  mealType: MealType;
   isParentLive: () => boolean;
 } & (
   | {
       kind: 'quick';
+      mealType: MealType;
       date: string;
       quickLog: (data: Parameters<typeof meals.quickLog>[0]) => Promise<unknown>;
       onSaved: () => void;
     }
-  | { kind: 'custom'; onCreated: (food: Food) => void; onCancel: () => void }
+  // Without a Meal type the food is for a recipe. A product arrives when nobody knows its nutrition.
+  | { kind: 'custom'; mealType?: MealType; product?: UnknownProduct; onCreated: (food: Food) => void; onCancel: () => void }
 );
 
 // Local controls retire together; accepted persistence keeps its original Log Food owner.
@@ -21,8 +23,10 @@ export function mountLogFoodFormSession(host: HTMLElement, options: FormOptions)
   if (!host.isConnected || !options.isParentLive()) return () => {};
   const quick = options.kind === 'quick';
   const prefix = quick ? 'quick' : 'cf';
-  const meal = options.mealType.charAt(0).toUpperCase() + options.mealType.slice(1);
+  const addTo = options.mealType ? ` to ${options.mealType.charAt(0).toUpperCase()}${options.mealType.slice(1)}` : ' Ingredient';
+  const product = options.kind === 'custom' ? options.product : undefined;
   host.innerHTML = `
+    ${product ? '<p class="label-notice" role="status">We found the product but not its nutrition. Enter it from the label, and leave blank what the label does not say.</p>' : ''}
     <form id="${quick ? 'quick-form' : 'create-food-form'}"${quick ? ' class="quick-form"' : ''}>
       <div class="form-group">
         <label for="${prefix}-name">${quick ? 'Description (optional)' : 'Name *'}</label>
@@ -45,7 +49,7 @@ export function mountLogFoodFormSession(host: HTMLElement, options: FormOptions)
         </div>
       `}
       <div id="${prefix}-macros"></div>
-      <button type="submit" class="btn btn-primary btn-block">${quick ? 'Add' : 'Create & Add'} to ${meal}</button>
+      <button type="submit" class="btn btn-primary btn-block">${quick ? 'Add' : 'Create & Add'}${addTo}</button>
       ${quick ? '' : '<button type="button" id="cancel-create" class="btn btn-outline btn-block">Cancel</button>'}
     </form>
   `;
@@ -55,11 +59,21 @@ export function mountLogFoodFormSession(host: HTMLElement, options: FormOptions)
   const brand = field('cf-brand');
   const serving = field('cf-serving');
   const unit = field('cf-unit');
+  if (product) {
+    name.value = product.name;
+    brand.value = product.brand ?? '';
+    if (product.servingSize && product.servingUnit) {
+      serving.value = String(product.servingSize);
+      unit.value = product.servingUnit;
+    }
+  }
   const submit = form.querySelector<HTMLButtonElement>('button[type="submit"]')!;
   const cancel = form.querySelector<HTMLButtonElement>('#cancel-create');
   const macrosHost = form.querySelector<HTMLElement>(`#${prefix}-macros`)!;
   let lifetime: ReturnType<typeof createMountedLifetime> | undefined;
-  const entry = mountMacrosEntry(macrosHost, options.kind, undefined, isLive);
+  const entry = mountMacrosEntry(macrosHost, product ? 'label' : options.kind, undefined, isLive);
+  // A label always states its calories. Leaving them out would log the 0 kcal this form is here to avoid.
+  if (product) field('cf-cal').required = true;
   lifetime = createMountedLifetime(host, {
     ownedNodes: [form, ...form.querySelectorAll('input, button, [id]')],
     cleanup: () => entry.dispose(),
@@ -84,16 +98,21 @@ export function mountLogFoodFormSession(host: HTMLElement, options: FormOptions)
     if (!isLive() || submission !== 'idle') return;
     const values = entry.read();
     if (!values) return;
+    if (product && values.calories === null) {
+      field('cf-cal').reportValidity();
+      return;
+    }
     submission = 'pending';
     submit.disabled = true;
     let created: Food | undefined;
     try {
       if (options.kind === 'quick') {
-        await options.quickLog({ date: options.date, mealType: options.mealType, name: name.value || undefined, ...values });
+        await options.quickLog({ date: options.date, mealType: options.mealType, name: name.value || undefined, ...values as Macros });
       } else {
         const result = await foods.create({
           name: name.value,
           brand: brand.value || null,
+          ...(product?.barcode ? { barcode: product.barcode } : {}),
           serving_size: parseFloat(serving.value) || 1,
           serving_unit: unit.value || 'serving',
           calories: values.calories,

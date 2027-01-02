@@ -28,9 +28,13 @@ const food = {
   servingUnit: text, ...macros, fiberG: number, sugarG: number,
 };
 const measures = list(object({ label: text, gramWeight: positive }, ['label', 'gramWeight']));
+const notKnown = nullable({ ...text, description: 'Comma-separated nutrition fields whose 0 means the number is not known.' });
+const externalNumbers = Object.fromEntries([...Object.keys(macros), 'fiberG', 'sugarG'].map(key =>
+  [key, nullable({ ...number, description: 'Null when the source does not know it.' })]));
 const savedFood = {
   name: text, brand: nullable(text), barcode: nullable(text), serving_size: number,
   serving_unit: text, ...stored, fiber_g: number, sugar_g: number, source: text, source_id: nullable(text),
+  not_known: notKnown,
 };
 const recipe = {
   name: { ...text, minLength: 1 }, totalServings: positive, servingUnit: text, manualCalories: nullable(number),
@@ -51,15 +55,17 @@ const schemas = {
   Macros: object(macros, Object.keys(macros)),
   Profile: object({ id, email: text, emailVerified: boolean, ...profile }),
   Food: object({ id, ...savedFood, measures: nullable({ ...text, description: 'JSON-encoded array of label and gramWeight pairs.' }) }),
-  ExternalFood: { ...object({ ...food, source: text, sourceId: nullable(text), measures }, ['name', 'source']), additionalProperties: false },
+  ExternalFood: { ...object({ ...food, ...externalNumbers, source: text, sourceId: nullable(text), measures }, ['name', 'source']), additionalProperties: false },
   BarcodeFood: object({ id, ...savedFood, measures: { anyOf: [measures, text, { type: 'null' }] } }),
   IngredientInput: object({ foodId: id, servings: positive, qty: positive, unitLabel: text }, ['foodId']),
   Ingredient: object({
     id, food_id: id, servings: number, qty: nullable(number), unit_label: nullable(text),
     name: text, brand: nullable(text), serving_size: number, serving_unit: text, ...stored, measures: nullable(text),
+    not_known: notKnown,
   }),
   Recipe: object(savedRecipe),
-  RecipeSummary: object({ ...savedRecipe, ingredientCount: number, perServing: ref('Macros') }),
+  RecipeSummary: object({ ...savedRecipe, ingredientCount: number, perServing: ref('Macros'),
+    ingredientsNotKnown: { ...boolean, description: 'True when an ingredient has a macro nobody knows, so perServing is too low.' } }),
   Meal: object({
     id, date, meal_type: mealType, servings: number, food_id: nullable(id), recipe_id: nullable(id),
     food_name: nullable(text), food_brand: nullable(text), recipe_name: nullable(text), ...stored,
@@ -146,7 +152,8 @@ operation('put', '/workout-days/{date}', 'setWorkoutDay', 'Set workout status', 
 operation('get', '/daily-checks/{date}', 'getChecks', 'List completed daily checks', checks);
 operation('put', '/daily-checks/{date}', 'setCheck', 'Set one daily check', checks, object({ key: check, checked: boolean }, ['key', 'checked']));
 operation('post', '/nutrition/preview', 'previewNutrition', 'Preview a food, recipe, draft ingredients or manual macros without saving',
-  object({ servings: number, unitScale: number, unitLabel: nullable(text), perServing: ref('Macros'), display: ref('Macros'), totals: ref('Macros') }),
+  object({ servings: number, unitScale: number, unitLabel: nullable(text), perServing: ref('Macros'), display: ref('Macros'), totals: ref('Macros'),
+    notKnown: { ...list(choice(...Object.keys(macros))), description: 'Macros shown too low because a number is not known. Ask the account owner before logging.' } }),
   object({ foodId: id, recipeId: id, quantity: positive, measure: text, totalServings: positive, ingredients: recipe.ingredients, ...macros }));
 
 operation('get', '/foods/search', 'searchFoods', 'Search saved and external foods. includeLogFood adds entered foods and recipes.',

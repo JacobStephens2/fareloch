@@ -1,6 +1,7 @@
 import { getQueryParams, setCleanup } from '../router';
 import { toLocalDateStr } from '../state';
 import type { MealType } from '../types';
+import { foodSourcesLegend } from './food-sources';
 import { mountLogFood } from './log-food-session';
 import { cameraButton } from './photo-log';
 import { isGuestMode } from '../local-db';
@@ -53,12 +54,7 @@ export function logFoodView() {
           <div class="loading-spinner">Search for a food above</div>
         </div>
 
-        <div class="api-legend">
-          <span class="legend-label">Sources:</span>
-          <span class="legend-item"><span class="food-source source-fatsecret">FatSecret</span> FatSecret Platform</span>
-          <span class="legend-item"><span class="food-source source-usda">USDA</span> USDA FoodData Central</span>
-          <span class="legend-item"><span class="food-source source-openfoodfacts">OFF</span> Open Food Facts</span>
-        </div>
+        ${foodSourcesLegend()}
 
         <div id="food-detail-modal" class="modal hidden">
           <div class="modal-content">

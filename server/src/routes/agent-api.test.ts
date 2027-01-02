@@ -226,7 +226,7 @@ it('allows read-only reports and previews but never saves an uncached barcode', 
     product_name: 'Peas', nutriments: { 'energy-kcal_100g': 90 },
   } })));
   const result = await call(secret, 'GET', '/foods/barcode/123456789');
-  expect(result.data.food).toMatchObject({ name: 'Peas', calories: 90 });
+  expect(result.data.food).toMatchObject({ name: 'Peas', calories: 90, fat_g: 0, not_known: 'carbs_g,protein_g,fat_g,fiber_g,sugar_g' });
   expect(result.data.food.id).toBeUndefined();
   expect(getDb().prepare('SELECT * FROM foods').all()).toEqual([]);
   expect((await call(secret, 'POST', '/nutrition/preview', { proteinG: 5 })).data.totals.calories).toBe(20);
@@ -242,6 +242,29 @@ it('allows read-only reports and previews but never saves an uncached barcode', 
 
 const date = '2027-01-01';
 const snack = { date, mealType: 'snack', name: 'Apple', carbsG: 20 };
+
+it('tells an agent which numbers nobody knows, in candidates, saved foods, recipes and previews', async () => {
+  const { secret: token } = await grant();
+  const candidate = {
+    name: 'Mystery bar', source: 'openfoodfacts', sourceId: '000000000017', servingSize: 40, servingUnit: 'g',
+    calories: null, carbsG: 20, proteinG: 3, fatG: null, fiberG: null, sugarG: 9,
+  };
+  const saved = await call(token, 'POST', '/foods/save-external', candidate);
+  expect(saved.status).toBe(200);
+  expect(saved.data.food).toMatchObject({ calories: 0, carbs_g: 20, not_known: 'calories,fat_g,fiber_g' });
+  const foodId = saved.data.food.id;
+  const preview = async (body: object) => (await call(token, 'POST', '/nutrition/preview', body)).data.notKnown;
+  expect(await preview({ foodId })).toEqual(['calories', 'fatG']);
+  expect(await preview({ ingredients: [{ foodId }] })).toEqual(['calories', 'fatG']);
+  expect(await preview({ calories: 90, ingredients: [{ foodId }] })).toEqual([]);
+  expect(await preview({ carbsG: 10 })).toEqual([]);
+  const { recipe } = (await call(token, 'POST', '/recipes', { name: 'Mystery plate', ingredients: [{ foodId }] })).data;
+  expect(await preview({ recipeId: recipe.id })).toEqual(['calories', 'fatG']);
+  expect((await call(token, 'GET', '/recipes')).data.recipes[0].ingredientsNotKnown).toBe(true);
+
+  const made = await call(token, 'POST', '/foods', { name: 'Toast', carbsG: 10, proteinG: 2, fatG: 1 });
+  expect(made.data.food).toMatchObject({ calories: 57, not_known: null });
+});
 
 it('commits writes and replay results together, isolates keys by token and expires them', async () => {
   const { secret, token } = await grant();

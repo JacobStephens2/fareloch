@@ -23,7 +23,7 @@ node scripts/fareloch.mjs GET '/weight?limit=7&includeSummary=true'
 
 - For “how much is left?”, use the dashboard's `remaining` values (negative means over target). It already accounts for workout days. Use `GET /meals/totals/{startDate}/{endDate}` for a range. Missing days have no entries.
 - Prefer the user's saved foods and recipes. Verify the item and portion. Ask when matches are ambiguous. Remove `savedOnly=true` to include providers. Save an external match with `POST /foods/save-external` before logging. Barcode GETs can save new products with write access.
-- Preview a portion with `POST /nutrition/preview` (read-only). Use exactly one of `foodId` or `recipeId` and carry the preview's `servings`, `unitLabel` and `unitScale` into the meal when using measures. For explicit nutrition without a saved item use `POST /meals/quick`. Do not invent nutrition values.
+- Preview a portion with `POST /nutrition/preview` (read-only). Use exactly one of `foodId` or `recipeId` and carry the preview's `servings`, `unitLabel` and `unitScale` into the meal when using measures. For explicit nutrition without a saved item use `POST /meals/quick`. Do not invent nutrition values. When a preview's `notKnown` is not empty, those numbers are missing, not 0, so ask for the label.
 
 Only change records the user asked to change. Check intent and the current record before deletions, replacements or target changes.
 

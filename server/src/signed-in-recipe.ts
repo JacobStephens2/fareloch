@@ -1,6 +1,6 @@
 import type Database from 'better-sqlite3';
-import { findVisibleFoodId, foodVisibleToCaller } from './food-storage.js';
-import { recipePerServing, roundMacros, type MacroRow, type Macros, type RecipeRow } from './nutrition.js';
+import { findVisibleFoodId, foodVisibleToCaller, notKnownColumns, unknownMacros, type SavedNumbers } from './food-storage.js';
+import { recipePerServing, roundMacros, type Macros, type RecipeRow } from './nutrition.js';
 
 type RecipeId = string | number | bigint;
 
@@ -45,6 +45,7 @@ interface EditorIngredient extends IngredientValues {
   protein_g: number;
   fat_g: number;
   measures: string | null;
+  not_known: string | null;
 }
 
 const visibleRecipeIngredients = `
@@ -57,21 +58,31 @@ function findOwnedRecipe(db: Database.Database, userId: number, id: RecipeId) {
   return db.prepare<[RecipeId, number], StoredRecipe>('SELECT * FROM recipes WHERE id = ? AND user_id = ?').get(id, userId);
 }
 
+// What tells a known 0 from a missing number.
+const gapColumns = 'f.name, f.serving_size, f.serving_unit, f.fiber_g, f.sugar_g, f.source, f.not_known, f.fetched_at';
+
 function perServingNutrition(db: Database.Database, userId: number, recipe: StoredRecipe) {
-  const rows = recipe.manual_calories != null ? [] : db.prepare<[number, number], MacroRow & { servings: number }>(`
-    SELECT ri.servings, f.calories, f.carbs_g, f.protein_g, f.fat_g
+  const rows = recipe.manual_calories != null ? [] : db.prepare<[number, number], SavedNumbers & { servings: number }>(`
+    SELECT ri.servings, f.calories, f.carbs_g, f.protein_g, f.fat_g, ${gapColumns}
     ${visibleRecipeIngredients}
   `).all(userId, recipe.id);
   const ingredients = rows.map(({ servings, ...food }) => ({ food, servings }));
   return {
     nutritionIngredientCount: ingredients.length,
+    notKnown: [...new Set(ingredients.flatMap(({ food }) => unknownMacros(food)))],
     perServing: recipePerServing(recipe, ingredients),
   };
 }
 
 function recipeSummary(db: Database.Database, userId: number, recipe: StoredRecipe) {
-  const { nutritionIngredientCount, perServing } = perServingNutrition(db, userId, recipe);
-  return { ...recipe, ingredientCount: nutritionIngredientCount, perServing: roundMacros(perServing, 'display') };
+  const { nutritionIngredientCount, notKnown, perServing } = perServingNutrition(db, userId, recipe);
+  return {
+    ...recipe,
+    ingredientCount: nutritionIngredientCount,
+    perServing: roundMacros(perServing, 'display'),
+    // Sent only when true, so its absence means the same from an older server.
+    ...(notKnown.length ? { ingredientsNotKnown: true } : {}),
+  };
 }
 
 function recipeWriteSummary(db: Database.Database, userId: number, id: RecipeId, includeSummary: boolean) {
@@ -89,13 +100,18 @@ export function getRecipeDetail(db: Database.Database, userId: number, id: Recip
   const recipe = findOwnedRecipe(db, userId, id);
   if (!recipe) return null;
 
-  const ingredients = db.prepare<[number, number], EditorIngredient>(`
+  const rows = db.prepare<[number, number], EditorIngredient & { fiber_g: number; sugar_g: number; source: string; fetched_at: string | null }>(`
     SELECT ri.id, ri.servings, ri.food_id, ri.qty, ri.unit_label,
            f.name, f.brand, f.serving_size, f.serving_unit,
-           f.calories, f.carbs_g, f.protein_g, f.fat_g, f.measures
+           f.calories, f.carbs_g, f.protein_g, f.fat_g, f.measures, f.not_known,
+           f.fiber_g, f.sugar_g, f.source, f.fetched_at
     ${visibleRecipeIngredients}
     ORDER BY ri.id
   `).all(userId, recipe.id);
+  const ingredients = rows.map((row): EditorIngredient => {
+    const { fiber_g: _fiber, sugar_g: _sugar, source: _source, fetched_at: _fetched, ...ingredient } = row;
+    return { ...ingredient, not_known: notKnownColumns(row) };
+  });
   return { recipe, ingredients };
 }
 
@@ -113,16 +129,16 @@ export function resolveRecipeForMeal(
   db: Database.Database,
   userId: number,
   recipeId: RecipeId | null | undefined,
-): { recipeId: number | null; perServing: Macros | null } {
-  if (!recipeId) return { recipeId: null, perServing: null };
+): { recipeId: number | null; perServing: Macros | null; notKnown: (keyof Macros)[] } {
+  if (!recipeId) return { recipeId: null, perServing: null, notKnown: [] };
 
   // Look up the supplied value as-is before the numeric link fallback.
   const recipe = findOwnedRecipe(db, userId, recipeId);
   if (recipe) {
-    const { perServing } = perServingNutrition(db, userId, recipe);
-    return { recipeId: Number(recipeId), perServing };
+    const { perServing, notKnown } = perServingNutrition(db, userId, recipe);
+    return { recipeId: Number(recipeId), perServing, notKnown };
   }
-  return { recipeId: recipeIdForMealLink(db, userId, recipeId), perServing: null };
+  return { recipeId: recipeIdForMealLink(db, userId, recipeId), perServing: null, notKnown: [] };
 }
 
 function insertRecipe(db: Database.Database, recipe: RecipeValues) {

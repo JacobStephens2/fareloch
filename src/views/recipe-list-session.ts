@@ -1,5 +1,7 @@
 import type { Recipe } from '../types';
 import { isGuestMode } from '../local-db';
+import { recipeNotKnownText } from '../known-nutrition';
+import { parseSavedTime } from '../saved-time';
 import { textSpan } from './food-search-text';
 import { createMountedLifetime } from '../mounted-lifetime';
 import { appendQuickLogButton } from './quick-log-button';
@@ -7,13 +9,7 @@ import { appendQuickLogButton } from './quick-log-button';
 const recipeNameCollator = new Intl.Collator(undefined, { sensitivity: 'base' });
 
 function recipeAddedAt(createdAt: Recipe['created_at']): number {
-  if (!createdAt) return -Infinity;
-  // SQLite's datetime('now') returns UTC without a timezone suffix.
-  const timestamp = /^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}$/.test(createdAt)
-    ? `${createdAt.replace(' ', 'T')}Z`
-    : createdAt;
-  const time = Date.parse(timestamp);
-  return Number.isFinite(time) ? time : -Infinity;
+  return parseSavedTime(createdAt)?.getTime() ?? -Infinity;
 }
 
 export function renderRecipeRow(row: HTMLElement, recipe: Recipe) {
@@ -27,6 +23,7 @@ export function renderRecipeRow(row: HTMLElement, recipe: Recipe) {
     ? 'Manual macros'
     : `${recipe.ingredientCount} ingredient${recipe.ingredientCount !== 1 ? 's' : ''}`;
   info.append(textSpan('food-item-name', recipe.name), textSpan('food-serving', `${detail} · ${servings}`));
+  if (recipe.ingredientsNotKnown) info.append(textSpan('food-serving food-not-known', recipeNotKnownText));
   const macros = document.createElement('span');
   macros.className = 'food-item-macros';
   macros.append(

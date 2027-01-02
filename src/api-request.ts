@@ -27,6 +27,13 @@ function authHeaders(): Record<string, string> {
   return token ? { Authorization: `Bearer ${token}` } : {};
 }
 
+// Carries the response body, since some refusals say more than their message.
+export class ApiError extends Error {
+  constructor(message: string, readonly data: unknown) {
+    super(message);
+  }
+}
+
 async function readResponse<T>(res: Response): Promise<T> {
   let data;
   try {
@@ -35,9 +42,9 @@ async function readResponse<T>(res: Response): Promise<T> {
     throw new Error(`The server returned an unexpected response (HTTP ${res.status}). Please try again.`);
   }
   if (!res.ok) {
-    throw new Error(typeof data?.error === 'string' && data.error
+    throw new ApiError(typeof data?.error === 'string' && data.error
       ? data.error
-      : `Request failed (HTTP ${res.status}). Please try again.`);
+      : `Request failed (HTTP ${res.status}). Please try again.`, data);
   }
   return data;
 }

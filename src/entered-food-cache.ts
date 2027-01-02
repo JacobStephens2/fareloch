@@ -3,24 +3,39 @@ import type { Food } from './types';
 interface EnteredFoodHistory {
   userId: number;
   foods: Food[];
+  // Saved Foods no Meal uses yet. An older server leaves this out.
+  saved?: Food[];
 }
 
 const changes = new EventTarget();
 const pending = new Map<number, { started: number; published: number; inFlight: number }>();
-let cached: { key: string; json: string | null; foods: Food[] } | undefined;
+const cached = new Map<string, { json: string | null; foods: Food[] }>();
 
 function cacheKey(userId: number) {
   return `entered_foods:${userId}`;
 }
 
+function savedKey(userId: number) {
+  return `saved_foods:${userId}`;
+}
+
 export function readEnteredFoodCache(userId: number): Food[] {
-  const key = cacheKey(userId);
+  return readFoods(cacheKey(userId));
+}
+
+export function readSavedFoodCache(userId: number): Food[] {
+  return readFoods(savedKey(userId));
+}
+
+function readFoods(key: string): Food[] {
   try {
     const json = localStorage.getItem(key);
-    if (cached?.key === key && cached.json === json) return cached.foods;
-    const foods: unknown = json ? JSON.parse(json) : null;
-    cached = { key, json, foods: Array.isArray(foods) ? foods : [] };
-    return cached.foods;
+    const last = cached.get(key);
+    if (last && last.json === json) return last.foods;
+    const parsed: unknown = json ? JSON.parse(json) : null;
+    const foods = Array.isArray(parsed) ? parsed : [];
+    cached.set(key, { json, foods });
+    return foods;
   } catch {
     return [];
   }
@@ -40,6 +55,9 @@ export async function refreshEnteredFoodCache(userId: number, load: () => Promis
     const changed = localStorage.getItem(key) !== json;
     if (changed) localStorage.setItem(key, json);
     refreshes.published = revision;
+    if (response.saved) {
+      try { localStorage.setItem(savedKey(userId), JSON.stringify(response.saved)); } catch { /* Entered Foods matter more. */ }
+    }
     if (changed) changes.dispatchEvent(new Event('change'));
   } catch {
     // Preserve the last usable history if the network or storage is unavailable.

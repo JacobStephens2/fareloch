@@ -4,6 +4,7 @@ import { setCleanup } from '../router';
 import { isGuestMode } from '../local-db';
 import { getTheme } from '../theme';
 import { mountSettingsSession } from './settings-session';
+import { foodDataNotice } from './food-sources';
 
 export function settingsView() {
   const user = state.user!;
@@ -164,6 +165,13 @@ export function settingsView() {
             <div id="workout-targets-msg" class="form-success hidden"></div>
             <button type="submit" class="btn btn-primary btn-block">Save Workout Targets</button>
           </form>
+        </div>
+
+        <div id="phone-foods" class="settings-section phone-foods hidden"></div>
+
+        <div class="settings-section">
+          <h3>Food data</h3>
+          ${foodDataNotice}
         </div>
 
         ${guest ? '' : tokenSettings}

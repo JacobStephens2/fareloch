@@ -12,6 +12,8 @@ Browser
   │
   ├─ Static files (HTML/CSS/JS/icons) ──► Apache ──► /var/www/fareloch.app/dist/
   │
+  ├─ /foods-pack/* (optional) ──► Apache (Alias) ──► /var/www/fareloch-foods-pack/
+  │
   └─ /api/* requests ──► Apache (ProxyPass) ──► Node.js on port 3457
 ```
 
@@ -57,7 +59,7 @@ Redirects HTTP → HTTPS; canonicalizes `www` → apex.
 
 **Legacy HTTPS** (`macros.stephens.page`): path-preserving 301 to `https://fareloch.app%{REQUEST_URI}`.
 
-Required Apache modules: `proxy`, `proxy_http`, `ssl`, `rewrite`.
+Required Apache modules: `proxy`, `proxy_http`, `ssl`, `rewrite`, and for the [food pack](#food-pack) `headers` and `alias`.
 
 ### Systemd Service
 
@@ -89,6 +91,7 @@ WantedBy=multi-user.target
 |---|---|
 | Source code / web root | `/var/www/fareloch.app/` |
 | Frontend DocumentRoot | `/var/www/fareloch.app/dist/` |
+| Food pack (optional) | `/var/www/fareloch-foods-pack/` |
 | Server working directory | `/var/www/fareloch.app/server/` |
 | Systemd service | `/etc/systemd/system/macros-api.service` |
 | Apache primary vhosts | `fareloch.app.conf`, `fareloch.app-le-ssl.conf` |
@@ -126,6 +129,80 @@ npm ci
 npm run build
 sudo systemctl restart macros-api
 ```
+
+### Food pack
+
+The food pack is a folder of static files served at `https://fareloch.app/foods-pack/`.
+It is optional: without it, Fareloch searches online only. It is not in git, and no
+deploy creates or changes it. It must live outside `dist/`, which `npm run build` empties.
+
+Set it up once. Create the folder:
+
+```bash
+sudo install -d -o "$USER" /var/www/fareloch-foods-pack
+```
+
+Then add this to the primary HTTPS vhost, before the `ProxyPass` lines:
+
+```apache
+Alias /foods-pack/ /var/www/fareloch-foods-pack/
+
+<Directory /var/www/fareloch-foods-pack>
+    Options -Indexes
+    AllowOverride None
+    Require all granted
+
+    # A missing file must be a plain 404, never the app's page.
+    FallbackResource disabled
+
+    # The file names contain their checksum, so only the manifest ever changes.
+    Header set Cache-Control "public, max-age=31536000, immutable"
+    <Files "manifest.json">
+        Header set Cache-Control "no-cache"
+    </Files>
+
+    # The files are compressed already, and searches read parts of them by byte range.
+    SetEnv no-gzip 1
+
+    # The native app is on another origin. These are public files with no cookies.
+    Header always set Access-Control-Allow-Origin "*"
+    Header always set Access-Control-Allow-Methods "GET, HEAD, OPTIONS"
+    Header always set Access-Control-Allow-Headers "Range"
+    Header always set Access-Control-Expose-Headers "Content-Range, Content-Length"
+    RewriteEngine On
+    RewriteCond %{REQUEST_METHOD} =OPTIONS
+    RewriteRule ^ - [R=204,L]
+</Directory>
+```
+
+```bash
+sudo a2enmod headers alias rewrite
+sudo apache2ctl configtest && sudo systemctl reload apache2
+```
+
+Send a pack, the first or a newer one, from the computer that built it. The manifest
+goes last, so nobody reads a list of files that have not arrived:
+
+```bash
+rsync -av --exclude manifest.json foods-pack/ SERVER:/var/www/fareloch-foods-pack/
+rsync -av foods-pack/manifest.json SERVER:/var/www/fareloch-foods-pack/
+```
+
+Leave the old files for a week or so, for phones in the middle of a download, then
+remove them by repeating the first command with `--delete-after`. The `--exclude`
+keeps the manifest in place. Phones with the older pack offer the update in Settings.
+To withdraw the pack, remove `manifest.json`. Phones that have downloaded it keep their copy.
+
+Check it:
+
+```bash
+curl -s https://fareloch.app/foods-pack/manifest.json | head -c 300; echo
+curl -sI https://fareloch.app/foods-pack/no-such-file | head -1                        # 404
+curl -sI -X OPTIONS -H 'Origin: https://localhost' -H 'Access-Control-Request-Method: GET' \
+  -H 'Access-Control-Request-Headers: range' https://fareloch.app/foods-pack/manifest.json   # 204 with Allow-Origin
+```
+
+A `Range` request for any other file named in the manifest should answer `206`.
 
 ## Photo logging and administration
 
