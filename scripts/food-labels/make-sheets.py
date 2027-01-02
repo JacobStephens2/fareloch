@@ -1,8 +1,8 @@
 """Cut the nutrition panel out of each product's best photo and lay panels on sheets to read by eye.
 
-usage: make-sheets.py LIST.jsonl OCRDIR EXCLUDE.txt SHEETDIR FIRST COUNT [--skip READINGS.jsonl] [--codes FILE]
+usage: make-sheets.py LIST.jsonl OCRDIR EXCLUDE.txt SHEETDIR FIRST COUNT [--skip READINGS.jsonl] [--codes FILE] [--dense]
 The panel is found and turned upright with the OCR word positions. Writes sNNN.jpg
-(six numbered panels each) and sheets.json saying which barcode and photo each number is.
+(six numbered panels each, twelve with --dense) and sheets.json saying which barcode and photo each number is.
 """
 import gzip, io, json, math, os, re, subprocess, sys
 from concurrent.futures import ThreadPoolExecutor
@@ -40,7 +40,7 @@ def best_photo(row):
     return best
 
 
-def panel(row, size):
+def panel(row, size, edge=.3):
     score, key, hits, angle = best_photo(row)
     if not key:
         return None
@@ -58,7 +58,7 @@ def panel(row, size):
     xs.sort(); ys.sort()
     trim = len(xs) // 40
     x0, x1, y0, y1 = xs[trim], xs[-1 - trim], ys[trim], ys[-1 - trim]
-    pad = .3 * max(x1 - x0, y1 - y0) + 25
+    pad = edge * max(x1 - x0, y1 - y0) + 25
     im = im.crop((max(0, int(x0 - pad)), max(0, int(y0 - pad)), min(im.width, int(x1 + pad)), min(im.height, int(y1 + pad))))
     if abs(angle) > 3:
         im = im.rotate(angle, expand=True, fillcolor="white", resample=Image.BICUBIC)
@@ -78,20 +78,21 @@ if __name__ == "__main__":
         rows = [by[c] for c in want if c in by]
     rows = [r for r in rows if r[0].lstrip("0") not in skip][int(first):int(first) + int(count)]
     os.makedirs(outdir, exist_ok=True)
-    cell = (640, 740)
+    dense = "--dense" in sys.argv
+    cell, across, each = ((480, 600), 4, 12) if dense else ((640, 740), 3, 6)
     font = ImageFont.load_default(34)
     with ThreadPoolExecutor(16) as pool:
-        got = [(r, p) for r, p in zip(rows, pool.map(lambda r: panel(r, cell), rows)) if p]
+        got = [(r, p) for r, p in zip(rows, pool.map(lambda r: panel(r, cell, .2 if dense else .3), rows)) if p]
     index = {}
-    for s in range(0, len(got), 6):
-        sheet = Image.new("RGB", (cell[0] * 3 + 20, (cell[1] + 44) * 2), "white")
+    for s in range(0, len(got), each):
+        sheet = Image.new("RGB", ((cell[0] + 10) * across - 10, (cell[1] + 44) * (each // across)), "white")
         d = ImageDraw.Draw(sheet)
-        for i, (r, (n, im)) in enumerate(got[s:s + 6]):
-            x, y = (i % 3) * (cell[0] + 10), (i // 3) * (cell[1] + 44)
+        for i, (r, (n, im)) in enumerate(got[s:s + each]):
+            x, y = (i % across) * (cell[0] + 10), (i // across) * (cell[1] + 44)
             num = s + i
             d.text((x + 5, y + 2), f"#{num}", fill="red", font=font)
             sheet.paste(im, (x, y + 42))
             index[num] = [r[0], n, r[1]]
-        sheet.save(f"{outdir}/s{s // 6:03d}.jpg", quality=88)
+        sheet.save(f"{outdir}/s{s // each:03d}.jpg", quality=88)
     json.dump(index, open(f"{outdir}/sheets.json", "w"))
-    print(len(rows), "products,", len(got), "with a readable-looking panel,", -(-len(got) // 6), "sheets")
+    print(len(rows), "products,", len(got), "with a readable-looking panel,", -(-len(got) // each), "sheets")

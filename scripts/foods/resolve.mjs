@@ -1,4 +1,5 @@
 // Chooses one set of numbers for a barcode from everything known about it, and says why.
+import { farFromAll, newerPhoto } from './label-choice.mjs';
 import { agreesOnLabel } from './label-weight.mjs';
 import { energyAgrees, energyRange, fillGap, kcalFromKj, looksNetCarbs, mendInconsistent, sameNumbers, verdict } from './nutrition.mjs';
 
@@ -79,8 +80,7 @@ const YEAR = 365 * 86400;
  * Entries dated over a year after the photo that was read, and saying something else.
  * A newer date alone does not beat a photo: in 335 such conflicts a third source backed one side,
  * the photo 315 times (some of those third sources may have been typed from the same photo). So a newer
- * entry wins only when it is confirmed: by a second, independent source with the same numbers, or
- * because it was edited after a newer nutrition photo than the one read.
+ * entry wins only when a second, independent source has the same numbers. Newer photos: see newerPhoto.
  * Returns null, or { from, version, confirmed }.
  */
 export function newerThanPhoto(label, off, usda) {
@@ -95,16 +95,17 @@ export function newerThanPhoto(label, off, usda) {
   const usdaLater = theirs && later(usda[at].when);
   if (!offLater && !usdaLater) return null;
   if (mine && theirs && off.usdaMade === false && !looksCopied(mine, theirs) && sameNumbers(mine, theirs)) return { from: 'usda', version: at, confirmed: 'two sources' };
-  if (offLater && later(off.labelPhoto) && off.edited >= off.labelPhoto - 86400) return { from: 'off', version: 0, confirmed: 'newer photo' };
   return { from: offLater ? 'off' : 'usda', version: Math.max(at, 0), confirmed: null };
 }
 
 /**
  * off:   { n, size, us (US barcode), usdaMade: true | false | null (not known), photo (unix time of the last photo),
- *          edited (when the numbers were last edited), labelPhoto (when the current nutrition photo was taken) } or null
+ *          edited (when the numbers were last edited), photoId and labelPhoto (number and time of the current nutrition photo),
+ *          short (the barcode is a store's own 8-digit one), odd (calories unusual for the name) } or null
  * usda:  [{ n, size, when }] newest first
  * label: { n, size, by, sure, mark (earns "checked"), each (read per 100 g), loose (numbers per 100 by
- *          another source's serving size, used only to fill gaps), taken (unix time of the photo) } or null
+ *          another source's serving size, used only to fill gaps), photo and taken (number and unix time of the photo),
+ *          odd (calories unusual for the name), assumed (a number was not printed and taken as 0), disputed (another photo says something else), spare (from secondLook: for a product without other numbers) } or null
  * Returns { n, from: 'label'|'off'|'usda'|null, version, checked, why }.
  */
 export function resolve({ off, usda = [], label = null }) {
@@ -112,13 +113,28 @@ export function resolve({ off, usda = [], label = null }) {
   const theirs = at < 0 ? null : full(usda[at].n);
   const raw = off ? full(off.n) : null;
 
+  let aside = '';
   if (label?.sure && verdict(label.n) === 'ok') {
     // A reading per serving earns the mark in label-weight.mjs, one per 100 g only when a second source backs it.
-    const backed = label.mark || (label.each && energyAgrees(label.n, 10, 0.12) && ((raw && sameNumbers(label.n, raw)) || usda.some((v) => sameNumbers(label.n, full(v.n)))));
+    const backed = label.mark || (label.each && !label.assumed && energyAgrees(label.n, 10, 0.12) && ((raw && sameNumbers(label.n, raw)) || usda.some((v) => sameNumbers(label.n, full(v.n)))));
     const newer = newerThanPhoto(label, off, usda);
-    if (newer?.confirmed) return { n: newer.from === 'usda' ? theirs : raw, from: newer.from, version: newer.version, checked: newer.confirmed === 'two sources' ? 'sources' : null, why: `newer than the label photo, ${newer.confirmed}` };
-    return { n: label.n, from: 'label', version: Math.max(at, 0), checked: backed && !newer ? 'label' : null, why: `label photo (${label.by}${backed ? '' : ', no mark'}${newer ? `, newer ${newer.from} entry differs` : ''})` };
+    if (newer?.confirmed) return { n: newer.from === 'usda' ? theirs : raw, from: newer.from, version: newer.version, checked: 'sources', why: `newer than the label photo, ${newer.confirmed}` };
+    const photo = newerPhoto(label, off, usda.map((v) => full(v.n)));
+    if (photo?.wins) return { n: raw, from: 'off', version: 0, checked: null, why: 'newer photo than the one read, entry prints as a label' };
+    // Nothing else known is like the reading. Without USDA the entry is nearly always the one that is wrong
+    // (by eye: reading right 33 of 43, entry 2). With a USDA record the photo is often of another product (17 of 40):
+    // always under a store's short code (7 of 7), and in 14 of 23 whose weight could not be confirmed.
+    const strange = farFromAll(label, [raw, ...usda.map((v) => full(v.n))]);
+    // Popcorn filed under strawberries: where the calories are unusual for the name and the entry's are not, by eye
+    // the entry was right 27 times, the reading 5, unclear 2.
+    const misfiled = strange && raw && label.odd && !off.odd;
+    if (misfiled || (strange && theirs && (off?.short || !backed))) aside = ', label photo may be of another product';
+    else {
+      const doubt = [backed ? '' : 'no mark', newer ? `newer ${newer.from} entry differs` : '', photo ? 'newer photo not read' : '', strange ? 'unlike every other record' : '', label.disputed ? 'photos differ' : ''].filter(Boolean);
+      return { n: label.n, from: 'label', version: Math.max(at, 0), checked: doubt.length ? null : 'label', why: `label photo (${[label.by, ...doubt].join(', ')})` };
+    }
   }
+  if (aside) { const r = resolve({ off, usda }); return { ...r, why: r.why + aside }; }
 
   const state = raw ? verdict(raw) : null;
   let mine = state === 'ok' ? raw : null;
@@ -142,6 +158,7 @@ export function resolve({ off, usda = [], label = null }) {
   if (theirs && !mine) return pick('usda', `usda; off ${state ?? 'absent'}`);
   if (!theirs) {
     if (mine) return pick('off', how);
+    if (label?.spare) return { n: full(label.spare.n), from: 'label', version: 0, checked: null, why: `label photo, no other numbers: ${label.spare.how}` };
     if (weak) return { n: weak.n, from: 'off', version: 0, checked: null, why: `off, ${weak.how}` };
     const filled = state === 'missing' ? fillGap(kcalFromKj(raw) ?? raw) : null;
     if (filled) return { n: full(filled), from: 'off', version: 0, checked: null, why: 'off, gap is zero by calories' };

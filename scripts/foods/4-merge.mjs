@@ -10,17 +10,18 @@ import { join } from 'node:path';
 import { parseArgs } from 'node:util';
 import { jsonLines, JsonlWriter } from './io.mjs';
 import { hasValidCheckDigit, isScannable, normaliseGtin } from './gtin.mjs';
-import { energyAgrees, impliedAlcohol, mayHoldSugarAlcohols, num, round, sameNumbers, verdict, zerosAreReal } from './nutrition.mjs';
+import { energyAgrees, explainedBy, impliedAlcohol, mayHoldSugarAlcohols, num, round, sameNumbers, trimPureFat, verdict, zerosAreReal } from './nutrition.mjs';
 import { Restaurants } from './restaurant.mjs';
-import { plainFood } from './plain.mjs';
+import { plainFood, plainServing } from './plain.mjs';
+import { chooseReading, isSampleLabel, mayListNothing } from './label-choice.mjs';
 import { full, labelFit, resolve } from './resolve.mjs';
-import { HouseholdWeights, judgeLabel, per100 } from './label-weight.mjs';
+import { HouseholdWeights, judgeLabel, per100, secondLook } from './label-weight.mjs';
 import { cleanBrand, cleanName, isNonFood, nameKey, servingLabel, servingWeight, sharesWord, withoutBrand } from './text.mjs';
 import { ServingSizes } from './serving-size.mjs';
 import { Typical, UsualCalories } from './typical.mjs';
 
 const { values: arg } = parseArgs({ options: {
-  ...Object.fromEntries(['off', 'usda', 'generic', 'sources', 'exclude', 'out', 'work'].map((k) => [k, { type: 'string' }])),
+  ...Object.fromEntries(['off', 'usda', 'generic', 'sources', 'exclude', 'no-weight', 'out', 'work'].map((k) => [k, { type: 'string' }])),
   labels: { type: 'string', multiple: true },
   'held-out-labels': { type: 'string', multiple: true },
 } });
@@ -30,7 +31,10 @@ const seconds = (date) => { const t = Date.parse(date); return Number.isNaN(t) ?
 
 // ---- label readings
 const heldOut = new Set(arg.exclude ? readFileSync(arg.exclude, 'utf8').split(/\s+/).filter(Boolean).map(normaliseGtin) : []);
-const labels = new Map();
+// Readings whose weight their own measure rules out: the numbers stay, the weight does not.
+const noWeight = new Set();
+if (arg['no-weight']) for await (const r of jsonLines(arg['no-weight'])) noWeight.add(`${normaliseGtin(r.code)} ${r.img} ${num(r.sv)}`);
+const labels = new Map(); // barcode -> every reading of it, in file order
 for (const [path, sealed] of [...(arg.labels ?? []).map((p) => [p, false]), ...(arg['held-out-labels'] ?? []).map((p) => [p, true])]) {
   if (!existsSync(path)) { console.error(`no label readings at ${path}`); continue; }
   for await (const r of jsonLines(path)) {
@@ -40,18 +44,23 @@ for (const [path, sealed] of [...(arg.labels ?? []).map((p) => [p, false]), ...(
     // The reader puts a reading below 0.9 when its own arithmetic check fails.
     if (!((r.conf ?? 0) >= 0.9)) { bump('label readings below 0.9 set aside'); continue; }
     const pick = (a) => full(Object.fromEntries(['kcal', 'carbs', 'protein', 'fat', 'fibre', 'sugar'].map((k, i) => [k, typeof a?.[i] === 'number' ? a[i] : null])));
-    const size = num(r.sv) > 0 ? num(r.sv) : null;
+    let size = num(r.sv) > 0 ? num(r.sv) : null;
+    if (size && noWeight.has(`${key} ${r.img} ${size}`)) { size = null; bump('label weights dropped: impossible for the measure'); }
+    // Only a Supplement Facts panel leaves out what rounds to 0; anywhere else a number not printed is not known.
+    const assumed = r.zero?.length > 0;
+    if (assumed && !/^supplement/.test(r.rule ?? '')) { bump('label readings with numbers left out, not a supplement'); continue; }
     const serving = r.serving ? pick(r.serving) : null;
     const each = r.per100 ? pick(r.per100) : null;
     if (!serving && !each) { bump('label readings without numbers'); continue; }
     // "Per 100 g" columns need no weight; everything else is judged with its weight in build().
     const plain = each && (!serving || !size || size === 100);
-    const item = { by: r.by, claude: r.by === 'claude', photo: r.img ?? null, taken: seconds(r.taken ?? r.date), unit: r.su === 'ml' ? 'ml' : 'g', text: r.sl ?? null, size, serving, each: plain ? each : null, portion: num(r.portion) > 0 && num(r.portion) !== 100 ? num(r.portion) : null };
+    const item = { by: r.by, claude: r.by === 'claude', photo: r.img ?? null, taken: seconds(r.taken ?? r.date), unit: r.su === 'ml' ? 'ml' : 'g', text: r.sl ?? null, size, serving, each: plain ? each : null, portion: num(r.portion) > 0 && num(r.portion) !== 100 ? num(r.portion) : null,
+      why: r.why ?? null, assumed, nothing: r.zero?.length === 4, packWeight: r.svFrom === 'net' };
     const main = plain ? each : serving;
-    const worth = (l) => (['kcal', 'carbs', 'protein', 'fat'].every((k) => (l.each ?? l.serving)[k] !== null) ? 8 : 0) + (l.size || l.each ? 4 : 0) + (l.claude ? 2 : 0);
     if (Object.values(main).every((v) => v === null)) { bump('label readings without numbers'); continue; }
-    const old = labels.get(key);
-    if (!old || worth(item) >= worth(old)) labels.set(key, item);
+    if (isSampleLabel(serving, size)) { bump('label readings of the FDA sample label set aside'); continue; }
+    const others = labels.get(key);
+    if (others) others.push(item); else labels.set(key, [item]);
   }
 }
 stats.labelReadings = labels.size;
@@ -79,6 +88,7 @@ const expected = new UsualCalories();
 const words = new Map(); // how often USDA uses a word in household measures
 for await (const o of jsonLines(arg.usda)) {
   const all = [o.now, ...o.older].filter((v) => ['kcal', 'carbs', 'protein', 'fat'].some((k) => v.n[k] !== 0) || zerosAreReal(o.name, o.cat, v.sv)).map((v) => ({ id: v.id, size: v.sv > 0 ? v.sv : null, unit: usdaUnit(v.su, o.cat), when: seconds(v.date), n: v.n }));
+  for (const v of all) v.n = trimPureFat(v.n);
   for (const v of all) if (mayHoldSugarAlcohols(v.n, o.name)) v.n.sweetened = true;
   for (const v of all) { const drink = impliedAlcohol(v.n, o.name, o.cat); if (drink) v.n.alcohol = drink; }
   households.learn(o.household, o.now.sv);
@@ -124,10 +134,21 @@ function servingOf(size, unit, label) {
 const work = join(arg.work, 'resolved.jsonl');
 const first = new JsonlWriter(work);
 
+// What products of one name usually hold, by every source: tells a photo of another product from a wrong entry.
+const byName = new UsualCalories();
+for await (const row of jsonLines(arg.off)) if (row.name && verdict(full(row.n)) === 'ok') byName.learn(nameKey(row.name, row.brands), row.n.kcal);
+const oddFor = (row, u, n) => Boolean(n) && typeof n.kcal === 'number' && byName.isOdd(nameKey(row?.name ?? u?.name, row?.brands ?? u?.brand), n.kcal);
+
 function build(key, row) {
   const scans = row?.scans ?? 0;
   const u = usda.get(key);
-  const label = labels.get(key) ?? null;
+  let readings = labels.get(key);
+  // A panel that lists nothing says less than one that does, and nothing at all about a protein shake.
+  if (readings?.some((r) => r.nothing)) {
+    const listed = readings.filter((r) => !r.nothing);
+    readings = listed.length ? listed : mayListNothing(row?.name ?? u?.name) ? readings : null;
+  }
+  let label = null;
   let off = null;
   let offServing = null;
   if (row) {
@@ -138,7 +159,8 @@ function build(key, row) {
     offServing = size ? servingOf(size, unit, servingLabel(row.serving)) : null;
     const from = origin.get(row.code);
     const importer = /usda/.test(`${row.by ?? ''} ${row.lastBy ?? ''}`);
-    const n = { ...row.n };
+    const n = { ...trimPureFat(row.n) };
+    if (n.kcal !== row.n.kcal || n.fat !== row.n.fat) bump('pure fat over 900 kcal from rounding trimmed', scans);
     if (from?.guesses) for (const k of from.guesses.split(' ')) if (k in n) { delete n[k]; bump(`estimates dropped: ${k}`); }
     off = { n, size, us: isUs(key), usdaMade: importer ? true : from ? from.usda : null, photo: row.imaged ?? 0 };
     if (mayHoldSugarAlcohols(n, row.name)) n.sweetened = true;
@@ -151,35 +173,55 @@ function build(key, row) {
     }
   }
   const known = row && origin.get(row.code);
-  if (off && known) { off.edited = known.edited; off.labelPhoto = Number(known.uploaded.split(' ')[known.photos.split(' ').indexOf(String(known.photo))]) || 0; }
-  if (label) {
-    if (!label.taken && known?.uploaded) label.taken = Number(known.uploaded.split(' ')[known.photos.split(' ').indexOf(String(label.photo))]) || 0;
+  const uploaded = (photo) => (known?.uploaded ? Number(known.uploaded.split(' ')[known.photos.split(' ').indexOf(String(photo))]) || 0 : 0);
+  if (off) { off.short = row.code.replace(/^0+/, '').length <= 8; off.photoId = known?.photo ?? null; off.edited = known?.edited ?? 0; off.labelPhoto = uploaded(known?.photo); }
+  if (readings) {
+    const records = [off?.n, ...(u?.all ?? []).map((v) => v.n)].filter((n) => n && verdict(full(n)) === 'ok').map(full);
+    label = chooseReading(readings.map((r) => ({ ...r, taken: r.taken || uploaded(r.photo) })), records);
+    if (readings.length > 1) bump(`several readings of one barcode${label.disputed ? ', photos differ' : label.confirmed ? ', photos agree' : ''}`, scans);
     bump(label.taken ? 'label readings with a photo date' : 'label readings without a photo date', scans);
     const name = row?.name ?? u?.name;
-    if (label.each) {
+    if (label.nothing) {
+      // Fills a blank, never replaces a number.
+      label.spare = secondLook({ serving: label.serving, size: label.size, text: label.text }, [...(off ? [{ n: full(off.n), size: off.size }] : []), ...(u?.all ?? []).map((v) => ({ n: full(v.n), size: v.size }))]);
+      label.size = label.spare?.size ?? null;
+      bump('reading: supplement panel without calories or macros', scans);
+    } else if (label.each) {
       label.n = label.each;
       label.sweetened = mayHoldSugarAlcohols(label.n, name);
       if (label.sweetened) label.n.sweetened = true;
+      Object.assign(label.n, explainedBy(label.n, label.why));
       const zeros = ['kcal', 'carbs', 'protein', 'fat'].every((k) => label.n[k] === 0) && !label.claude;
       label.sure = verdict(label.n) === 'ok' && !zeros && (label.claude || label.sweetened || energyAgrees(label.n, 10, 0.12));
       bump('reading: per 100 g', scans);
     } else if (label.size) {
       label.sweetened = mayHoldSugarAlcohols(per100(label.serving, label.size), name);
+      label.flags = explainedBy(per100(label.serving, label.size), label.why);
       const known100 = [...(u?.all ?? []).map((v) => ({ n: full(v.n), size: v.size })), ...(off ? [{ n: full(off.n), size: off.size }, { n: null, size: servingWeight(row.serving)?.size ?? null }] : [])];
+      const asRead = label.size;
       const j = judgeLabel(label, known100, households, (n) => expected.isOdd(nameKey(name, row?.brands ?? u?.brand), n.kcal));
       if (label.sweetened) j.n.sweetened = true;
+      if (j.size === label.size) Object.assign(j.n, label.flags);
       // A distrusted weight must not fill gaps either; numbers that are only partly read may.
       Object.assign(label, { size: j.size, n: j.use || j.kind === 'some numbers not read' ? full(j.n) : null, sure: j.use, mark: j.mark });
-      if (!j.use && j.kind !== 'some numbers not read') label.size = null;
+      if (!j.use) {
+        label.spare = secondLook({ serving: label.serving, size: asRead, text: label.text }, known100);
+        label.size = label.spare?.size ?? (j.kind === 'some numbers not read' ? label.size : null);
+      }
       bump(`reading: ${j.kind}${j.mark ? ', earns the mark' : ''}`, scans);
     } else {
       // No weight on the photo: the serving size another source gives turns it into numbers per 100.
       const size = off?.size ?? u?.all.find((v) => v.size)?.size;
       if (size >= 1) label.loose = full(per100(label.serving, size));
       if (label.loose && mayHoldSugarAlcohols(label.loose, name)) label.loose.sweetened = true;
+      const known100 = [...(off ? [{ n: full(off.n), size: null }] : []), ...(u?.all ?? []).map((v) => ({ n: full(v.n), size: null }))];
+      // By eye the numbers were right with a borrowed weight in 36 of 40 photos.
+      label.spare = secondLook({ serving: label.serving, size, text: label.text }, known100);
+      if (label.spare?.size) Object.assign(label, { size, unit: offServing?.su ?? u?.all.find((v) => v.size)?.unit ?? label.unit });
       bump('reading: no weight', scans);
     }
   }
+  if (label?.n && off) { label.odd = oddFor(row, u, label.n); off.odd = oddFor(row, u, off.n); }
   const r = resolve({ off, usda: u?.all ?? [], label });
   const why = r.why;
   stats.why[why] = (stats.why[why] ?? 0) + 1;
@@ -288,21 +330,24 @@ const rest = new JsonlWriter(join(arg.work, 'unrepaired.jsonl'));
 const todo = [];
 let written = 0;
 const ordinary = new Map();
-for await (const g of jsonLines(arg.generic)) { ordinary.set(g.id, g.n); await out.write(g); written++; bump('ordinary foods'); }
+for await (const g of jsonLines(arg.generic)) { ordinary.set(g.id, g); await out.write(g); written++; bump('ordinary foods'); }
 const clean = (n) => [round(n.kcal, 1), round(n.carbs, 2), round(n.protein, 2), round(n.fat, 2), round(n.fibre, 2), round(n.sugar, 2)];
 for await (const r of jsonLines(work)) {
   let n = full(r.n ?? {});
   let state = verdict(n);
   let ref = null;
   if (state !== 'ok' && !r.nonFood) {
-    // Plain water, salt and single spices need no label: 0, or the USDA record of the ordinary food.
+    // Plain water, salt, spices and the like need no label: 0, or the USDA record of the ordinary food.
     const plain = plainFood(r);
     const zero = plain && ['water', 'salt'].includes(plain.kind);
-    const values = zero ? [0, 0, 0, 0, 0, 0] : plain && ordinary.get(String(plain.record));
+    const record = plain && ordinary.get(String(plain.record));
+    const values = zero ? [0, 0, 0, 0, 0, 0] : record?.n;
     const contradicted = ['carbs', 'protein', 'fat', 'sugar', ...(zero ? [] : ['kcal'])].some((k) => n[k] > 0);
     if (values && contradicted) bump(`plain ${plain.kind} left alone: has numbers that do not fit`, r.scans);
     else if (values) {
-      n = full(Object.fromEntries(['kcal', 'carbs', 'protein', 'fat', 'fibre', 'sugar'].map((k, i) => [k, values[i]])));
+      const serving = plain.sizes ? plainServing(plain, r, record) : { sv: r.sv, su: r.su, sl: r.sl, factor: 1 };
+      if (serving.sv !== r.sv) { Object.assign(r, { sv: serving.sv, su: serving.su, sl: serving.sl, inferred: false }); bump('plain foods given the usual serving', r.scans); }
+      n = full(Object.fromEntries(['kcal', 'carbs', 'protein', 'fat', 'fibre', 'sugar'].map((k, i) => [k, values[i] === null ? null : values[i] * serving.factor])));
       state = 'ok';
       ref = String(plain.record);
       bump(`plain ${plain.kind} filled`, r.scans);

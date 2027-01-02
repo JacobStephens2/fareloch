@@ -3,15 +3,16 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { expandUpcE, hasValidCheckDigit, isScannable, normaliseGtin } from './gtin.mjs';
 import { CsvParser } from './io.mjs';
-import { fillGap, impliedAlcohol, kcalFromKj, mayHoldSugarAlcohols, mendInconsistent, num, round, sameNumbers, verdict, zerosAreReal } from './nutrition.mjs';
+import { explainedBy, fillGap, impliedAlcohol, kcalFromKj, mayHoldSugarAlcohols, mendInconsistent, num, printsTrue, round, sameNumbers, trimPureFat, trimToWeight, verdict, zerosAreReal } from './nutrition.mjs';
 import { betterRecord, full, labelFit, looksCopied, perServingMixUp, resolve } from './resolve.mjs';
 import { cleanBrand, cleanName, isNonFood, nameKey, servingLabel, servingWeight, withoutBrand } from './text.mjs';
-import { digitSlip, HouseholdWeights, judgeLabel, per100 } from './label-weight.mjs';
+import { chooseReading, farFromAll, isSampleLabel, mayListNothing, newerPhoto } from './label-choice.mjs';
+import { digitSlip, HouseholdWeights, judgeLabel, per100, secondLook, tooHeavy } from './label-weight.mjs';
 import { everydayName, measureLabel } from './generic-text.mjs';
 import { answer } from './census.mjs';
 import { howStored, Restaurants } from './restaurant.mjs';
 import { Typical, UsualCalories } from './typical.mjs';
-import { plainFood } from './plain.mjs';
+import { plainFood, plainServing } from './plain.mjs';
 import { ServingSizes } from './serving-size.mjs';
 
 const oats = { kcal: 379, carbs: 67.7, protein: 13.2, fat: 6.5, fibre: 10.1, sugar: 1 };
@@ -254,9 +255,72 @@ test('an old photo gives way only to a newer entry that something confirms', () 
   const alone = resolve({ off: null, usda: usda(3000 * day), label: old });
   assert.deepEqual([alone.from, alone.checked], ['label', null]);
   assert.equal(resolve({ off: off(), usda: usda(3000 * day), label: old }).checked, 'sources');
-  assert.equal(resolve({ off: off({ edited: 2000 * day, labelPhoto: 1999 * day }), usda: [], label: old }).from, 'off');
-  assert.equal(resolve({ off: off({ edited: 2000 * day, labelPhoto: 1000 * day }), usda: [], label: old }).from, 'label');
   assert.equal(resolve({ off: off({ edited: 2000 * day }), usda: usda(3000 * day), label: { ...old, taken: 0 } }).from, 'label'); // no date
+});
+
+const at = (size, kcal, carbs, protein, fat) => full(per100({ kcal, carbs, protein, fat }, size));
+
+test('a newer nutrition photo takes the mark away, and wins only when the entry prints as a label', () => {
+  const day = 86400;
+  const label = { n: at(30, 120, 18, 3, 4), size: 30, by: 'ocr', photo: 3, sure: true, mark: true, taken: 1000 * day };
+  const off = (n, more) => ({ n, size: 30, us: true, usdaMade: false, photo: 0, photoId: 9, labelPhoto: 1400 * day, edited: 0, ...more });
+  const go = (o, usda = []) => { const r = resolve({ off: o, usda, label }); return [r.from, r.checked]; };
+  const changed = at(30, 140, 20, 2, 6);
+  assert.deepEqual(go(off(at(30, 120, 18, 3, 4))), ['label', 'label']); // same numbers
+  assert.deepEqual(go(off(changed)), ['off', null]);
+  assert.deepEqual(go(off(changed, { labelPhoto: 1100 * day })), ['label', null]); // not half a year
+  assert.deepEqual(go(off(changed, { photoId: '3' })), ['label', 'label']); // the very photo that was read
+  assert.deepEqual(go(off(at(30, 97.5, 12.3, 2.3, 4.2))), ['label', null]); // no label prints that
+  assert.deepEqual(go(off(at(30, 120, 18, 3, 6))), ['label', null]); // one number differs: a typing slip as likely
+  assert.deepEqual(go(off({})), ['label', null]); // nothing to compare with
+  const usda = [{ n: label.n, size: 30, when: 0 }];
+  assert.equal(newerPhoto(label, off(changed, { edited: 1390 * day }), [label.n]).wins, true);
+  assert.deepEqual(go(off(changed, { edited: 1900 * day }), usda), ['label', null]); // edited later, USDA has the reading
+  assert.equal(newerPhoto({ ...label, taken: 0 }, off(changed)), null);
+});
+
+test('a reading unlike every other record earns no mark, and gives way where the photo is likely of another product', () => {
+  const pecans = { n: at(28, 160, 4, 2.5, 15), size: 28, by: 'claude', claude: true, photo: 1, sure: true, mark: true, taken: 0 };
+  const usda = (n) => [{ n, size: 28, when: 1 }];
+  const beans = at(28, 30, 6, 1, 0);
+  const off = (n, more) => ({ n, size: 28, us: true, usdaMade: null, photo: 0, edited: 0, ...more });
+  const go = (o, u, l = pecans) => { const r = resolve({ off: o, usda: u, label: l }); return [r.from, r.checked]; };
+  assert.deepEqual(go(off(beans), []), ['label', null]);
+  assert.deepEqual(go(null, usda(beans)), ['label', null]);
+  assert.deepEqual(go(off(beans, { short: true }), usda(beans)), ['usda', null]);
+  assert.deepEqual(go(off(beans), usda(beans), { ...pecans, mark: false }), ['usda', null]);
+  assert.deepEqual(go(off(beans), usda(at(28, 160, 4, 2.5, 15))), ['label', 'label']); // one record agrees
+  // Everything out by the same factor is a serving mix-up, not another product.
+  assert.equal(farFromAll(pecans, [at(56, 160, 4, 2.5, 15)]), false);
+  assert.equal(farFromAll(pecans, [{}]), false);
+});
+
+test('of several photos the newest wins, unless only an older one is confirmed', () => {
+  const day = 86400;
+  const read = (photo, taken, kcal, fat, more) => ({ by: 'ocr', claude: false, photo, taken: taken * day, size: 30, each: null, serving: full({ kcal, carbs: 18, protein: 3, fat }), ...more });
+  const a = read(1, 1000, 120, 4);
+  const b = read(2, 1100, 160, 8);
+  const is = (r) => [r.photo, r.confirmed, r.disputed];
+  assert.deepEqual(is(chooseReading([a])), [1, false, false]);
+  assert.deepEqual(is(chooseReading([a, b])), [2, false, true]);
+  assert.deepEqual(is(chooseReading([b, a])), [2, false, true]);
+  assert.deepEqual(is(chooseReading([a, b], [at(30, 160, 18, 3, 8)])), [2, false, false]); // a database backs the newer
+  assert.deepEqual(is(chooseReading([a, b], [at(30, 120, 18, 3, 4)])), [1, false, true]); // or the older, less than half a year apart
+  assert.deepEqual(is(chooseReading([a, { ...b, taken: 1400 * day }], [at(30, 120, 18, 3, 4)])), [2, false, true]); // the label has changed since
+  assert.deepEqual(is(chooseReading([a, b, read(3, 900, 120, 4)])), [1, true, true]);
+  assert.deepEqual(is(chooseReading([a, { ...a, photo: 5, taken: 1200 * day }])), [5, true, false]);
+  assert.equal(chooseReading([a, { ...b, size: null }]).photo, 1); // complete before newer
+  assert.equal(chooseReading([read(1, 1000, 120, 4, { by: 'claude', claude: true }), read(1, 1000, 130, 5)]).by, 'claude'); // same photo: by eye
+  const r = resolve({ off: null, usda: [], label: { ...chooseReading([a, b]), n: at(30, 160, 18, 3, 8), sure: true, mark: true } });
+  assert.deepEqual([r.from, r.checked], ['label', null]);
+});
+
+test('the FDA sample label is nobody\'s label', () => {
+  const sample = { kcal: 230, carbs: 37, protein: 3, fat: 8, fibre: 4, sugar: 12 };
+  assert.equal(isSampleLabel(sample, 55), true);
+  assert.equal(isSampleLabel({ ...sample, sugar: 9 }, 55), false);
+  assert.equal(isSampleLabel(sample, 60), false);
+  assert.equal(isSampleLabel(null, 55), false);
 });
 
 test('plain water, salt and spices are known without a label', () => {
@@ -275,7 +339,151 @@ test('plain water, salt and spices are known without a label', () => {
   assert.equal(kind('Cinnamon sugar', 'Spices'), null);
   assert.equal(kind('Cinnamon', 'Breakfast cereals'), null);
   assert.equal(kind('Classic Roast Ground Coffee', 'Coffees'), null);
-  assert.equal(kind('Unsweetened black iced tea', 'Teas', { quantity: '500 ml' }), 'coffee or tea');
+});
+
+test('foods with one ingredient take the USDA numbers, anything more does not', () => {
+  const kind = (name, cats = '', more = {}) => plainFood({ name, cats, cat: cats.split(',').at(-1), ...more })?.kind ?? null;
+  assert.equal(kind('Green Tea', 'Teas in tea-bags'), 'tea');
+  assert.equal(kind('Earl Grey Tea', 'Teas in tea-bags'), null); // flavoured
+  assert.equal(kind('Peppermint Herbal Tea', 'Herbal teas', { quantity: '24 g' }), 'tea');
+  for (const [name, cats, more] of [['Green Tea', 'Teas', { quantity: '500 ml' }], ['Green Tea', 'Teas', {}], ['Green Tea', 'Iced teas', { quantity: '20 ct' }], ['Honey Green Tea', 'Teas in tea-bags', {}], ['Matcha Green Tea Powder', 'Teas', { quantity: '30 g' }]]) assert.equal(kind(name, cats, more), null, name);
+  assert.equal(kind('Large Brown Eggs Grade A', 'Eggs'), 'eggs');
+  for (const [name, cats, more] of [['Large Eggs', 'Eggs', { brand: "Egg-Land's Best" }], ['Mini Eggs', 'Chocolate eggs'], ['Liquid Egg Whites', 'Eggs'], ['Chocolate Eggs', '']]) assert.equal(kind(name, cats, more), null, name);
+  assert.equal(kind('Pure Cane Sugar', 'Sugars'), 'white or cane sugar');
+  assert.equal(kind('Light Brown Sugar', 'Sugars'), 'brown sugar');
+  assert.equal(kind('Brown Sugar Cinnamon', 'Pastries'), null);
+  assert.equal(kind('Extra Virgin Olive Oil', 'Olive oils'), 'olive oil');
+  assert.equal(kind('Garlic Infused Olive Oil', 'Olive oils'), null);
+  assert.equal(kind('Apple Cider Vinegar', 'Vinegars'), 'cider vinegar');
+  assert.equal(kind('Apple Cider Vinegar Gummies', 'Supplements'), null);
+  assert.equal(kind('Distilled White Vinegar', 'Vinegars'), 'distilled vinegar');
+  assert.equal(kind('Corn Starch', 'Starches'), 'corn starch');
+  assert.equal(kind('All Purpose Flour', 'Wheat flours'), 'all-purpose flour');
+  assert.equal(kind('Gluten Free All Purpose Flour', 'Flours'), null);
+  assert.equal(kind('Unsalted Butter', 'Butters'), 'butter');
+  assert.equal(kind('Peanut Butter', 'Peanut butters'), null);
+  // Measured and not good enough: packs of the same name differ too much.
+  for (const [name, cats] of [['Ground Coffee', 'Ground coffees'], ['Instant Coffee', 'Instant coffees'], ['Blueberries', 'Fresh blueberries'], ['White Rice', 'Rices'], ['Vodka', 'Vodkas'], ['Whole Milk', 'Milks']]) assert.equal(kind(name, cats), null, name);
+});
+
+test('a plain food keeps its own serving only when it is a likely one', () => {
+  const oil = plainFood({ name: 'Extra Virgin Olive Oil', cats: 'Olive oils', cat: 'Olive oils' });
+  const usual = { sv: 13.5, su: 'g', sl: '1 tbsp' };
+  assert.deepEqual(plainServing(oil, { sv: 15, su: 'ml', sl: '1 tbsp' }, usual), { sv: 15, su: 'ml', sl: '1 tbsp', factor: 0.92 });
+  assert.deepEqual(plainServing(oil, { sv: 500, su: 'ml', sl: null }, usual), { sv: 14, su: 'g', sl: '1 tbsp', factor: 1 });
+  const eggs = plainFood({ name: 'Eggs', cats: 'Eggs', cat: 'Eggs' });
+  assert.equal(plainServing(eggs, { sv: 1, su: 'g', sl: null }, { sv: 50, su: 'g', sl: '1 large' }).sv, 50);
+  assert.equal(plainServing(eggs, { sv: 56, su: 'g', sl: '1 egg' }, { sv: 50, su: 'g', sl: '1 large' }).sv, 56);
+  const tea = plainFood({ name: 'Green Tea', cats: 'Teas in tea-bags', cat: 'Teas in tea-bags' });
+  assert.equal(plainServing(tea, { sv: 2, su: 'g', sl: '1 bag' }, usual).sv, 2);
+  assert.equal(plainServing(tea, { sv: null, su: 'g', sl: null }, usual).su, 'ml');
+});
+
+test('a label is true when its own rounding explains it', () => {
+  assert.equal(printsTrue({ kcal: 130, carbs: 0, protein: 0, fat: 14 }, 14), true);
+  assert.equal(printsTrue({ kcal: 5, carbs: 2, protein: 0, fat: 0 }, 2.5), true);
+  assert.equal(printsTrue({ kcal: 250, carbs: 20, protein: 3, fat: 5 }, 30), false); // 137 by the macros
+  assert.equal(printsTrue({ kcal: 60, carbs: 17, protein: 0, fat: 0 }, 12), false); // heavier than the serving
+  assert.equal(printsTrue({ kcal: null, carbs: 1, protein: 0, fat: 0 }, 12), false);
+  assert.equal(printsTrue({ kcal: 5, carbs: 1, protein: 0, fat: 0 }, null), false);
+});
+
+test('rounding above what food can hold is taken off', () => {
+  const oil = trimPureFat({ kcal: 923, carbs: 0, protein: 0, fat: 100 });
+  assert.equal(oil.kcal, 900);
+  assert.equal(verdict(oil), 'ok');
+  for (const n of [{ kcal: 923, carbs: 20, protein: 0, fat: 80 }, { kcal: 3700, carbs: 0, protein: 0, fat: 100 }, oats]) assert.equal(trimPureFat(n), n);
+  const gelatin = trimToWeight({ kcal: 400, carbs: 0, protein: 111, fat: 0 });
+  assert.ok(Math.abs(gelatin.protein - 100) < 1e-9);
+  assert.equal(trimToWeight(oats).carbs, oats.carbs);
+});
+
+test('small gaps are rounding only where the numbers print as a label', () => {
+  const n = { kcal: 100, carbs: 40, protein: 0, fat: 0 }; // 5 kcal and 2 g in 5 g
+  assert.equal(mendInconsistent(n, 5, () => true)?.how, 'gap is label rounding');
+  assert.equal(mendInconsistent(n, 5, () => false), null);
+  assert.equal(mendInconsistent(n, 30, () => true), null);
+  assert.equal(mendInconsistent({ kcal: 500, carbs: 100, protein: 0, fat: 0 }, 30, () => true), null); // a little too high: mostly wrong
+});
+
+test('a reading not good enough to win may fill a product without numbers', () => {
+  const zero = { kcal: 0, carbs: 0, protein: 0, fat: 0 };
+  assert.deepEqual([secondLook({ serving: zero, size: 50 }, [{ n: null, size: 5 }])].map((r) => [r.how, r.size]), [['all zeros', 5]]);
+  assert.equal(secondLook({ serving: zero, size: 5 }, [{ n: oats, size: 5 }]), null);
+  const candy = { kcal: 5, carbs: 2, protein: 0, fat: 0 };
+  assert.equal(secondLook({ serving: candy, size: 2.5 }, []).how, 'true within label rounding');
+  const odd = { kcal: 110, carbs: 20, protein: 2, fat: 0 }; // 88 by the macros
+  assert.equal(secondLook({ serving: odd, size: 30 }, []), null);
+  assert.equal(secondLook({ serving: odd, size: 30 }, [{ n: per100(odd, 30), size: 30 }]).how, 'same as the entry');
+  assert.equal(secondLook({ serving: { ...candy, fat: null }, size: 2.5 }, []), null);
+  assert.equal(secondLook({ serving: candy, size: null }, []), null);
+
+  const spare = secondLook({ serving: candy, size: 2.5 }, []);
+  const label = { by: 'ocr', size: 2.5, n: null, sure: false, mark: false, spare };
+  const alone = resolve({ off: null, usda: [], label });
+  assert.equal(alone.from, 'label');
+  assert.equal(alone.checked, null);
+  assert.equal(verdict(alone.n), 'ok');
+  assert.equal(resolve({ off: { n: oats, size: 40 }, usda: [], label }).from, 'off');
+  assert.equal(resolve({ off: null, usda: [{ n: oats, size: 40, when: 0 }], label }).from, 'usda');
+});
+
+test('a spoon that weighs as much as the jar is not believed', () => {
+  assert.equal(tooHeavy('1 Tbsp', 138), true);
+  assert.equal(tooHeavy('1/4 cup', 350), true);
+  assert.equal(tooHeavy('1/4 tsp', 9), true);
+  for (const [text, size] of [['1 Tbsp', 21], ['1 tsp', 15], ['1 tsp', 30], ['1 cup', 425], ['2 fl oz', 360], ['1 bar', 300], [null, 300]]) assert.equal(tooHeavy(text, size), false, text);
+  const homes = new HouseholdWeights();
+  const ghee = { serving: { kcal: 110, carbs: 0, protein: 0, fat: 13, fibre: null, sugar: null }, size: 138, text: '1 Tbsp' };
+  assert.equal(judgeLabel(ghee, [], homes).use, false);
+  assert.equal(secondLook(ghee, []), null);
+  // An entry copied from the same label agrees, which proves nothing.
+  const copied = judgeLabel(ghee, [{ n: { kcal: 80, carbs: 0, protein: 0, fat: 9.4 }, size: 138 }], homes);
+  assert.equal(copied.mark, false);
+  const syrup = { serving: { kcal: 45, carbs: 11, protein: 0, fat: 0, fibre: null, sugar: null }, size: 355, text: '1 Tbsp' };
+  const mended = judgeLabel(syrup, [{ n: null, size: 13 }], homes);
+  assert.deepEqual([mended.size, mended.use, mended.mark], [13, true, false]);
+});
+
+test('a photo of popcorn does not replace strawberries', () => {
+  const berries = { n: { kcal: 45, carbs: 11, protein: 1, fat: 0, fibre: null, sugar: null }, size: 100 };
+  const popcorn = { by: 'ocr', size: 33, sure: true, mark: true, n: { kcal: 485, carbs: 54.5, protein: 7.6, fat: 27.3, fibre: null, sugar: null } };
+  assert.equal(resolve({ off: berries, usda: [], label: { ...popcorn, odd: true } }).from, 'off');
+  assert.equal(resolve({ off: berries, usda: [], label: popcorn }).from, 'label'); // nothing known about the name: the photo stays, unmarked
+  assert.equal(resolve({ off: berries, usda: [], label: popcorn }).checked, null);
+  assert.equal(resolve({ off: { ...berries, odd: true }, usda: [], label: { ...popcorn, odd: true } }).from, 'label');
+});
+
+test('what a reader noted about a label counts', () => {
+  const bar = { kcal: 133, carbs: 40, protein: 11, fat: 6.7 }; // 264 by the macros
+  assert.equal(verdict(bar), 'inconsistent');
+  for (const why of ['allulose', 'sugar alcohol', 'acid', 'EU fibre', 'alcohol']) assert.equal(verdict({ ...bar, ...explainedBy(bar, why) }), 'ok', why);
+  const beer = { kcal: 42, carbs: 3.9, protein: 0.3, fat: 0 };
+  assert.ok(Math.abs(explainedBy(beer, 'alcohol').alcohol - 4.6) < 0.1);
+  assert.deepEqual(explainedBy(oats, undefined), {});
+  const homes = new HouseholdWeights();
+  const keto = { serving: { ...bar }, size: 100, claude: true };
+  assert.equal(judgeLabel(keto, [], homes).use, false);
+  const used = judgeLabel({ ...keto, flags: explainedBy(bar, 'allulose') }, [], homes);
+  assert.deepEqual([used.use, used.mark], [true, false]);
+});
+
+test('numbers and weights that were not printed earn no mark', () => {
+  for (const name of ['Zinc 50mg', 'L-Glutamine Powder', null]) assert.equal(mayListNothing(name), true, name);
+  for (const name of ['Whey Protein', 'Immune Gummies', 'Protein Shake Blueberry']) assert.equal(mayListNothing(name), false, name);
+  const homes = new HouseholdWeights();
+  const cola = { serving: { kcal: 90, carbs: 24, protein: 0, fat: 0, fibre: 0, sugar: 24 }, size: 222, text: '1 can' };
+  assert.equal(judgeLabel(cola, [], homes).mark, true);
+  assert.equal(judgeLabel({ ...cola, assumed: true }, [], homes).mark, false);
+  assert.equal(judgeLabel({ ...cola, packWeight: true }, [], homes).mark, false);
+  assert.equal(judgeLabel({ ...cola, packWeight: true }, [{ n: per100(cola.serving, 222), size: null }], homes).mark, true);
+  const n = { ...full(oats) };
+  assert.equal(resolve({ off: { n: oats, size: 40 }, usda: [], label: { by: 'ocr', each: n, n, sure: true } }).checked, 'label');
+  assert.equal(resolve({ off: { n: oats, size: 40 }, usda: [], label: { by: 'ocr', each: n, n, sure: true, assumed: true } }).checked, null);
+  const zero = { kcal: 0, carbs: 0, protein: 0, fat: 0, fibre: null, sugar: null };
+  assert.deepEqual(secondLook({ serving: zero, size: null }, []), { n: zero, size: null, how: 'all zeros' });
+  assert.equal(secondLook({ serving: zero, size: null }, [{ n: oats, size: null }]), null);
+  assert.equal(secondLook({ serving: { ...zero, sugar: 3 }, size: null }, []), null);
 });
 
 test('census counts blanks and nonsense', () => {

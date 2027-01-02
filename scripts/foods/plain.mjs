@@ -1,6 +1,6 @@
-// Plain water, salt, single spices, black coffee and unsweetened tea without numbers: what they
-// hold is known without a label. Water and salt are 0; the others take the values of a USDA
-// ordinary-food record, whose id is kept. Anything flavoured, sweetened or mixed is left alone.
+// Plain water, salt, single spices and a few foods with one ingredient, without numbers: what they hold is known
+// without a label. Water and salt are 0; the others take the values of a USDA ordinary-food record, whose id is kept.
+// Anything flavoured, sweetened or mixed is left alone.
 const fold = (s) => (s ?? '').normalize('NFD').replace(/\p{M}/gu, '').toLowerCase().replace(/['’]/g, ' ');
 const words = (s) => fold(s).match(/\p{L}+/gu) ?? [];
 const set = (s) => new Set(s.split(/\s+/).filter(Boolean));
@@ -43,17 +43,63 @@ const SPICE_WORD = set(`ground powder powdered dried whole stick sticks leaves l
   black cracked granulated flakes rubbed mexican molida molido en polvo pepper red organic malabar tellicherry medium grind pure entera entero root`);
 const SPICE_CATEGORY = /spice|herbs|condiment|seasoning|cinnamon|powder|pepper|paprika|turmeric|oregano|cumin|nutmeg|groceries/i;
 
-const DRINKS = [
-  { need: /\b(black|unsweetened)\b/, noun: /\bcoffee\b|\bcold brew\b/, id: 171890 },
-  { need: /\bunsweetened\b/, noun: /\bgreen tea\b/, id: 171911 },
-  { need: /\bunsweetened\b/, noun: /\btea\b/, id: 173227 },
-];
-const DRINK_WORD = set('black unsweetened coffee cold brew brewed iced ice tea green real fresh freshly ready to drink house blend dark medium roast plain');
+// Other foods with one ingredient, or nothing added that counts: [kind, USDA record, names of it, other words allowed, rule].
+// Kept only where products of the same kind with a label reading agree with the USDA record within label rounding
+// (5 or 10 kcal, 1 g) at least 9 times in 10, over 20 products or more; the counts stand beside each.
+// Measured and left out: almonds 117 of 134, maple syrup 197 of 225, walnuts 155 of 175, rolled oats 262 of 310,
+// milk 766 of 991, pecans 80 of 113, rice 439 of 672, chia 131 of 191, lentils 12 of 65, honey, fresh fruit and
+// vegetables (packs differ, or too few to tell), ground and instant coffee (1 of 8), beer, wine and spirits (0 of 10).
+// `size` is the range a serving may have; outside it, `serving` or the USDA record's own is used.
+// Tea takes the values of the cup, not of the leaves, which keep their calories: a 2 g bag and a cup both come out near nothing.
+const TEA = `bag bags teabag teabags loose leaf leaves black green white oolong herbal decaf decaffeinated caffeine sencha assam ceylon darjeeling english irish breakfast orange pekoe cut single
+  rooibos chamomile camomile peppermint spearmint hibiscus nettle string tagless round individually wrapped yellow label`;
+const EGGS = `large extra jumbo medium brown white grade a aa b cage free range pasture pastured raised farm fresh chicken hen hens vegetarian fed dozen shell omega enriched certified humane`;
+const FOODS = [
+  ['tea', 173227, 'tea teas', TEA, { // 36 of 37
+    without: /\b(iced|ice|instant|powder|matcha|chai|sweet|latte|milk|kombucha|concentrate|slim|detox|sleep)\b/, filed: /\bteas?\b/, dry: true, sizes: [[1, 5], [150, 500]], serving: { sv: 237, su: 'ml', sl: '1 cup brewed' } }],
+  ['eggs', 171287, 'egg eggs', EGGS, { without: /whites|yolk|liquid|boiled|chocolate|creme|mini|egg.?land/, sizes: [[30, 75]] }], // 519 of 550; Egg-Land's are leaner
+  ['white or cane sugar', 169655, 'sugar sugars', 'cane granulated white raw pure fine extra turbinado demerara unbleached evaporated packets cubes fair trade unrefined', { // 60 of 61
+    needs: 'cane granulated white raw turbinado demerara', without: /free|less|zero|lower|powdered|brown|snap|cookie/, sizes: [[2, 15]] }],
+  ['brown sugar', 168833, 'sugar', 'brown light dark golden cane pure granulated', { needs: 'brown', without: /free|less|zero|lower|cinnamon|bourbon/, sizes: [[2, 15]] }], // 30 of 31
+  ['olive oil', 171413, 'oil', 'olive extra virgin pure light tasting cold pressed first press italian spanish greek mediterranean unfiltered robust smooth refined', { // 1016 of 1033
+    needs: 'olive', without: /spray|infused|garlic|lemon|chili|truffle|balsamic|blend/, sizes: [[10, 16]], perMl: 0.92, serving: { sv: 14, su: 'g', sl: '1 tbsp' } }],
+  ['cider vinegar', 173469, 'vinegar', 'apple cider raw unfiltered mother filtered', { needs: 'cider', without: /gumm|capsule|drink|tonic|honey/, sizes: [[10, 35]] }], // 84 of 89
+  ['distilled vinegar', 172237, 'vinegar', 'distilled white', { needs: 'distilled white', without: /wine|balsamic|cleaning/, sizes: [[10, 35]] }], // 41 of 41
+  ['corn starch', 169698, 'starch cornstarch', 'corn pure', { needs: 'corn cornstarch', sizes: [[5, 20]], serving: { sv: 8, su: 'g', sl: '1 tbsp' } }], // 53 of 53
+  ['all-purpose flour', 168894, 'flour', 'all purpose enriched bleached unbleached wheat white', { needs: 'purpose', without: /gluten/, sizes: [[25, 40]], serving: { sv: 30, su: 'g', sl: '1/4 cup' } }], // 90 of 97
+  ['butter', 173410, 'butter', 'salted unsalted sweet cream sticks grade aa a', { needs: 'salted unsalted cream', without: /peanut|almond|cookie|spread|whipped|cocoa|body|shea|apple|light/, sizes: [[10, 16]] }], // 228 of 232
+].map(([kind, record, names, others, rule]) => ({ kind, record, names: set(names), others: set(others), ...rule, needs: rule.needs ? set(rule.needs) : null }));
+// Categories under which the same words mean something else.
+const ELSEWHERE = /juice|drink|soda|snack|dried|dehydrat|canned|jams?\b|spread|sauce|puree|dessert|candy|candies|confection|chocolate|chip|crisp|yogurt|supplement|season|soup|salad|meal|dish|pickle|flavou?red|gum|baby|cosmetic|biscuit|cookie|cake|bar\b|bars\b|pastr|bread|cream|cheese|cocktail|sandwich|milk substitute|iced|sweetened/i;
+
+/** One of the foods above, by name, brand and categories. */
+function singleFood(name, brand, rest, groups, quantity, sv) {
+  const spoken = fold(`${name ?? ''} ${brand ?? ''}`);
+  const filed = fold(groups.join(' | ')).replace(/plant-based (foods and )?beverages|foods and beverages|hot beverages|unsweetened|beverages? preparations?|non-?sweetened/g, ' ');
+  return FOODS.find((f) => {
+    if (!rest.some((w) => f.names.has(w)) || (f.needs && !rest.some((w) => f.needs.has(w))) || !only(rest, f.names, f.others)) return false;
+    if (f.without?.test(spoken) || (f.filed && !f.filed.test(filed)) || ELSEWHERE.test(f.kind === 'butter' ? filed.replace(/spreads?|cream/g, '') : filed)) return false;
+    if (!f.dry) return true;
+    // "Green tea" in a bottle is often sweetened: there must be a sign of bags or leaves, and none of a drink.
+    if (/\d\s*(ml|cl|l|fl\.?\s*oz)\b/i.test(quantity ?? '')) return false;
+    return /\b(tea ?bags?|loose|leaf|herbal|tagless)\b|tea-?bags|teas in|tea leaves/.test(`${spoken} | ${filed}`) || /\d\s*(g|oz|ct|count|bags?)\b/i.test(quantity ?? '') || (sv > 0 && sv <= 5);
+  }) ?? null;
+}
+
+/**
+ * The serving and the numbers for a food filled from a USDA record: the product's own serving when it is a likely one,
+ * otherwise the usual one ("551 ml" of blueberries was the pack). plain: from plainFood; own and usual: { sv, su, sl }.
+ */
+export function plainServing(plain, own, usual) {
+  const likely = own.sv > 0 && (!plain.sizes || plain.sizes.some(([lo, hi]) => own.sv >= lo && own.sv <= hi));
+  const s = likely ? own : plain.serving ?? usual;
+  return { sv: s.sv, su: s.su, sl: s.sl, factor: s.su === 'ml' ? plain.perMl ?? 1 : 1 };
+}
 
 const only = (list, ...allowed) => list.every((w) => FILLER.has(w) || allowed.some((s) => s.has(w)));
 
-/** food: { name, brand, cats, cat, quantity }. Returns { kind, record } (a USDA food id) or null. */
-export function plainFood({ name, brand, cats, cat, quantity }) {
+/** food: { name, brand, cats, cat, quantity, sv }. Returns { kind, record (a USDA food id), and for some sizes, serving, perMl } or null. */
+export function plainFood({ name, brand, cats, cat, quantity, sv }) {
   const own = new Set(words(brand));
   const all = words(name);
   const rest = all.filter((w) => !own.has(w));
@@ -79,9 +125,5 @@ export function plainFood({ name, brand, cats, cat, quantity }) {
   const spice = SPICES.find((s) => rest.some((w) => s.names.has(w)) && (!s.needs || rest.some((w) => s.needs.has(w))) && only(rest, s.names, SPICE_WORD));
   if (spice && groups.some((g) => SPICE_CATEGORY.test(g)) && !groups.some((g) => /snack|chip|crisp|cereal|candy|gum|tea|supplement|fresh|vegetable|sauce|bread|cook|cake/i.test(g))
     && !(rest.includes('red') && spice.id === 170931) && !(rest.includes('white') && spice.id === 170931)) return { kind: 'spice', record: spice.id };
-  const spoken = fold(name);
-  const drink = DRINKS.find((d) => d.noun.test(spoken) && d.need.test(spoken));
-  // Beans, leaves and instant powder are bought dry; only what is sold ready to drink is known.
-  if (drink && only(rest, DRINK_WORD) && /\d\s*(ml|cl|l|fl\.?\s*oz)\b/i.test(quantity ?? '') && !/bean|ground|bag|pod|capsule|instant|loose/i.test(text)) return { kind: 'coffee or tea', record: drink.id };
-  return null;
+  return singleFood(name, brand, rest, groups, quantity, sv);
 }

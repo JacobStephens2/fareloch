@@ -33,6 +33,55 @@ export function energyAgrees(n, abs = 25, rel = 0.2) {
 }
 
 /**
+ * True when a printed label can be true as it stands: somewhere within its rounding (5 or 10 kcal, 1 g, half a
+ * gram of fat under 5 g) the calories follow from the macros and the macros weigh no more than the serving.
+ * 130 kcal and 14 g of fat in 14 g of oil is 929 kcal per 100 g, and still right.
+ * `serving` holds the numbers as printed, for `size` g or ml.
+ */
+export function printsTrue({ kcal, carbs, protein, fat, fibre }, size) {
+  if ([kcal, carbs, protein, fat].some((v) => typeof v !== 'number' || v < 0) || !(size > 0)) return false;
+  const half = { kcal: kcal > 50 ? 5 : 2.5, fat: fat < 5 ? 0.25 : 0.5 };
+  const least = Math.max(0, carbs - 0.5) + Math.max(0, protein - 0.5) + Math.max(0, fat - half.fat);
+  if (least > 1.02 * size + (size < 10 ? 0.05 : 0.5)) return false;
+  const lo = 4 * Math.max(0, carbs - (fibre ?? 0) - 0.5) + 4 * Math.max(0, protein - 0.5) + 9 * Math.max(0, fat - half.fat);
+  const hi = 4 * (carbs + 0.5) + 4 * (protein + 0.5) + 9 * (fat + half.fat);
+  const gap = Math.max(lo - (kcal + half.kcal), kcal - half.kcal - hi, 0);
+  return gap <= 0.05 * kcal;
+}
+
+/** Nearly all fat: oils, ghee, lard. */
+export const isPureFat = (n) => n.fat >= 90 && n.fat <= 108 && (n.carbs ?? 0) + (n.protein ?? 0) <= 3;
+
+/**
+ * 120 kcal and 13 g of fat in 13 g of oil is a true label and 923 kcal per 100 g, which no food has.
+ * Such rounding is taken off: at most 900 kcal and 100 g. Against label photos right 272 times in 276.
+ * Anything else comes back as it is.
+ */
+export function trimPureFat(n) {
+  if (verdict(n) !== 'impossible' || !isPureFat(n) || (n.carbs ?? 0) < 0 || (n.protein ?? 0) < 0 || n.kcal < 750 || n.kcal > 1010) return n;
+  return { ...n, kcal: Math.min(900, n.kcal), fat: Math.min(100, n.fat) };
+}
+
+/** 2 g of protein in 1.8 g of gelatin: macros that weigh more than the food are scaled down to its weight. */
+export function trimToWeight(n) {
+  const grams = n.carbs + n.protein + n.fat;
+  const f = grams > 105 || Math.max(n.carbs, n.protein, n.fat) > 100.5 ? 100 / grams : 1;
+  const less = (v) => (typeof v === 'number' ? v * f : v);
+  return { ...n, kcal: Math.min(900, n.kcal), carbs: less(n.carbs), protein: less(n.protein), fat: less(n.fat), fibre: less(n.fibre), sugar: less(n.sugar) };
+}
+
+/**
+ * What a reader saw on the label that explains calories the macros do not add up to, as flags for `verdict`.
+ * n: numbers per 100; why: 'sugar alcohol', 'allulose', 'alcohol', 'acid' or 'EU fibre' (2 kcal a gram, not in the carbs).
+ */
+export function explainedBy(n, why) {
+  if (why === 'sugar alcohol' || why === 'allulose') return { sweetened: true, rounded: true };
+  if (why === 'acid' || why === 'EU fibre') return { rounded: true };
+  const gap = n.kcal - 4 * n.carbs - 4 * n.protein - 9 * n.fat;
+  return why === 'alcohol' ? { rounded: true, ...(gap > 0 ? { alcohol: round(gap / 5.523, 1) } : {}) } : {};
+}
+
+/**
  * One word for the state of a per-100 set of numbers.
  *  'missing'      calories or a main macro is not known
  *  'impossible'   negative, over 100 g of one macro, macros over 105 g in all, over 902 kcal
@@ -124,16 +173,10 @@ export function mendInconsistent(n, size, fits) {
   if (n.kcal > 0 && verdict(ten) === 'ok' && closeTo(ten, 6, 0.03)) return { n: ten, how: 'calories were a tenth' };
   if (n.kcal === 0) return null;
   const [lo, hi] = energyRange(n);
-  // Rounding on the label of a small serving: up to 5 or 10 kcal and half a gram each. Right 512 in 701.
-  if (size > 0 && size <= 15) {
-    const step = 100 / size;
-    const kcal = n.kcal / step;
-    const slack = ((kcal > 50 ? 5 : 2.5) + 0.5 * (4 + 4 + 9)) * step;
-    if (n.kcal >= lo - slack && n.kcal <= hi + slack) return { n: { ...n, rounded: true }, how: 'gap is label rounding' };
-  }
-  // Just beyond the usual limit and otherwise label-like: right 338 times in 468.
-  const ratio = n.kcal / hi;
-  if (ratio > 1.2 && ratio <= 1.3 && (!size || fits(n))) return { n: { ...n, rounded: true }, how: 'calories a little high' };
+  // Rounding on the label of a small serving: the numbers print as a label there and the gap is under 7 kcal.
+  // Right 311 times in 349; wider gaps 49 in 75, numbers that do not print 58 in 117, and calories up to
+  // 30% too high for a larger serving 46 of 188 scans, so those are left unknown.
+  if (size > 0 && size <= 15 && fits(n) && (Math.max(lo - n.kcal, n.kcal - hi) * size) / 100 < 7) return { n: { ...n, rounded: true }, how: 'gap is label rounding' };
   return null;
 }
 

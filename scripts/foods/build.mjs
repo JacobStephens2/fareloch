@@ -1,7 +1,7 @@
 // Builds foods.jsonl from scratch: downloads the public sources, then runs the numbered steps.
 //
 //   node scripts/foods/build.mjs --work <folder> [--out <foods.jsonl>] [--labels readings.jsonl]...
-//                                [--exclude codes.txt] [--from <step number>]
+//                                [--exclude codes.txt] [--no-weight readings.jsonl] [--from <step number>]
 //
 // Needs curl and unzip, about 20 GB of disk (14 GB is the full Open Food Facts export) and 4 GB of memory, and roughly 15 minutes, most of it reading the
 // full Open Food Facts export. Downloads already in <folder> are kept; delete them to refresh.
@@ -13,7 +13,7 @@ import { fileURLToPath } from 'node:url';
 import { parseArgs } from 'node:util';
 
 const { values: arg } = parseArgs({ options: {
-  work: { type: 'string' }, out: { type: 'string' }, labels: { type: 'string', multiple: true }, 'held-out-labels': { type: 'string', multiple: true }, exclude: { type: 'string' }, from: { type: 'string', default: '0' },
+  work: { type: 'string' }, out: { type: 'string' }, labels: { type: 'string', multiple: true }, 'held-out-labels': { type: 'string', multiple: true }, exclude: { type: 'string' }, 'no-weight': { type: 'string' }, from: { type: 'string', default: '0' },
 } });
 if (!arg.work) throw new Error('--work <folder> is needed');
 const here = dirname(fileURLToPath(import.meta.url));
@@ -58,7 +58,7 @@ step(4, 'USDA ordinary foods', () => {
 const out = arg.out ?? join(arg.work, 'foods.jsonl');
 step(5, 'merge', () => {
   node('4-merge.mjs', '--off', at('off.jsonl'), '--sources', at('off-sources.jsonl'), '--usda', at('usda-branded.jsonl'), '--generic', at('generic.jsonl'),
-    ...(arg.labels ?? []).flatMap((l) => ['--labels', l]), ...(arg['held-out-labels'] ?? []).flatMap((l) => ['--held-out-labels', l]), ...(arg.exclude ? ['--exclude', arg.exclude] : []), '--out', `${out}.new`, '--work', arg.work);
+    ...(arg.labels ?? []).flatMap((l) => ['--labels', l]), ...(arg['held-out-labels'] ?? []).flatMap((l) => ['--held-out-labels', l]), ...(arg.exclude ? ['--exclude', arg.exclude] : []), ...(arg['no-weight'] ? ['--no-weight', arg['no-weight']] : []), '--out', `${out}.new`, '--work', arg.work);
   renameSync(`${out}.new`, out);
 });
 step(6, 'census', () => node('census.mjs', at('off.jsonl'), out));

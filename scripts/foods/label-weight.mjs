@@ -1,6 +1,6 @@
 // The serving weight is the weakest part of a machine-read label: "47 g" is read as 470, "67 g" as 671,
 // and one wrong digit spoils every number per 100 g. This compares it with all that is known about the product.
-import { energyAgrees, verdict } from './nutrition.mjs';
+import { energyAgrees, isPureFat, printsTrue, trimToWeight, verdict } from './nutrition.mjs';
 
 const MAIN = ['kcal', 'carbs', 'protein', 'fat'];
 export const per100 = (serving, size) => Object.fromEntries(Object.entries(serving).map(([k, v]) => [k, v === null ? null : (v * 100) / size]));
@@ -57,6 +57,16 @@ export class HouseholdWeights {
   }
 }
 
+const MOST = { tsp: 32, tbsp: 75, cup: 1100 };
+/**
+ * "1 tbsp (138 g)": three to four times what the heaviest food weighs in that measure. By eye the weight was wrong in
+ * 31 of 36 such photos, misread or misprinted. Below that it was right in 35 of 40, and the measure was misread ("tsp" for "Tbsp").
+ */
+export function tooHeavy(text, size) {
+  const p = HouseholdWeights.parse(text);
+  return Boolean(p && MOST[p.word] && size / p.count >= MOST[p.word]);
+}
+
 const digitsOf = (v) => String(Math.round(v));
 /** 30 and 33, 28 and 38: same length, one digit apart. */
 const oneDigitOff = (a, b) => digitsOf(a).length === digitsOf(b).length && [...digitsOf(a)].filter((d, i) => d !== digitsOf(b)[i]).length === 1;
@@ -73,7 +83,8 @@ function compare(serving, size, n) {
 }
 
 /**
- * label: { serving, size, text, claude (read by eye), sweetened }, sources: [{ n (per 100) or null, size or null }],
+ * label: { serving, size, text, claude (read by eye), sweetened, flags (from explainedBy), assumed (a number was not printed
+ * and taken as 0), packWeight (the weight is the net contents of a one-serving pack) }, sources: [{ n (per 100) or null, size or null }],
  * households: HouseholdWeights, odd: (n) => true when the calories are unusual for a product of this name.
  * Returns { size, n, kind, use, mark }: the weight to go by, the numbers per 100, how it was judged,
  * whether the reading may replace other numbers, and whether it earns the mark "checked against the label".
@@ -82,7 +93,7 @@ function compare(serving, size, n) {
 export function judgeLabel(label, sources, households, odd = () => false) {
   const { serving, size } = label;
   const n = per100(serving, size);
-  const check = (m) => verdict({ fibre: null, sugar: null, ...m, ...(label.sweetened ? { sweetened: true } : {}) });
+  const check = (m) => verdict({ fibre: null, sugar: null, ...m, ...(label.sweetened ? { sweetened: true } : {}), ...label.flags });
   const state = check(n);
   const known = sources.filter((s) => s.n && verdict({ fibre: null, sugar: null, ...s.n }) === 'ok');
   const sizes = [...new Set(sources.map((s) => s.size).filter((v) => v > 0))];
@@ -92,9 +103,14 @@ export function judgeLabel(label, sources, households, odd = () => false) {
     const sums = !(Math.max(serving.sugar ?? 0, serving.fibre ?? 0) > serving.carbs + 1);
     const adds = energyAgrees(m, 10, 0.12);
     const sound = check(m) === 'ok' && (adds || label.claude || label.sweetened || kind === AGREES);
-    return { size: w, n: m, kind, use: use && sound, mark: use && mark && sums && adds && sound };
+    return { size: w, n: m, kind, use: use && sound, mark: use && mark && sums && adds && sound && !label.assumed && (!label.packWeight || kind === AGREES) };
   };
   if (!whole) return out('some numbers not read', false, false);
+  if (tooHeavy(label.text, size)) {
+    if (sizes.some((w) => near(size, w))) return out('weight too much for the measure, but another source has it', true, false);
+    const lighter = sizes.find((w) => !tooHeavy(label.text, w) && check(per100(serving, w)) === 'ok');
+    return lighter ? out('weight too much for the measure, database weight used', true, false, lighter) : out('weight too much for the measure', false, false);
+  }
   if (state === 'ok' && known.some((s) => agreesOnLabel(n, s.n, size))) return out(AGREES, true, true);
   // Four zeros are more often a failed reading than a diet drink, unless something else says so too.
   if (MAIN.every((k) => serving[k] === 0) && !label.claude && size > 15) return out('all zeros', false, false);
@@ -121,4 +137,29 @@ export function judgeLabel(label, sources, households, odd = () => false) {
   if (odd(n)) return out('unusual calories for the name', true, false);
   if (known.length) return out('no weight to compare, numbers differ', true, false);
   return out(`nothing to compare${usual ? ', usual measure' : ''}`, true, true);
+}
+
+/**
+ * A reading judgeLabel would not use, looked at again for a product that has no other numbers. Checked by eye
+ * on 40 photos each: the entry has the same numbers though they do not add up, right 39 times; the label is
+ * true within its own rounding, 38, or 37 where the weight is unusual for the measure; macros that weigh a
+ * little more than the serving, 30 of 32; four zeros, 40. All others were right 32 times in 40 and stay out.
+ * label: { serving, size, text }, sources as in judgeLabel. Returns { n, size, how } or null; never earns the mark.
+ */
+export function secondLook({ serving, size, text }, sources) {
+  if (!serving || !MAIN.every((k) => typeof serving[k] === 'number')) return null;
+  if (MAIN.every((k) => serving[k] === 0)) {
+    if (sources.some((s) => s.n && MAIN.some((k) => s.n[k] > 0))) return null;
+    // Nothing of everything needs no weight.
+    if (!(size > 0) || tooHeavy(text, size)) return serving.fibre > 0 || serving.sugar > 0 ? null : { n: { ...serving }, size: null, how: 'all zeros' };
+    // The weight had a digit too many 3 times in 40, each time set right by the entry.
+    return { n: per100(serving, size), size: sources.map((s) => s.size).find((w) => w > 0 && digitSlip(size, w)) ?? size, how: 'all zeros' };
+  }
+  if (!(size > 0) || tooHeavy(text, size)) return null;
+  const n = per100(serving, size);
+  if (n.kcal > 902 && !isPureFat(n)) return null;
+  const same = sources.some((s) => s.n && MAIN.every((k) => typeof s.n[k] === 'number') && agreesOnLabel(n, s.n, size));
+  const prints = printsTrue(serving, size);
+  if (!prints && !(same && n.carbs + n.protein + n.fat <= 115)) return null;
+  return { n: { ...trimToWeight(n), rounded: true }, size, how: same ? 'same as the entry' : 'true within label rounding' };
 }
