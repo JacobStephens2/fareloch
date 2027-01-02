@@ -69,6 +69,14 @@ it('keeps Meal order, empty sections, whole-number figures, quantity and time la
   expect([...section.querySelectorAll('.meal-macro-chips .macro-chip')].map(node => node.textContent)).toEqual(['21/85c', '11/38p', '9/18f']);
 });
 
+it('shows the time of a guest meal, and none when the saved time is missing or unreadable', () => {
+  vi.stubEnv('TZ', 'UTC');
+  const times = ['2026-04-01T12:30:00.000Z', null, 'not a time'].map((created_at, i) => meal({ id: i + 1, meal_type: 'dinner', created_at }));
+  open(times);
+  expect([...host.querySelectorAll('.meal-item .food-serving')].map(node => node.textContent)).toEqual(['12:30 PM']);
+  expect(host.textContent).not.toContain('Invalid Date');
+});
+
 it.each([
   [{ food_name: null, recipe_name: 'Recipe<img>' }, 'Recipe<img>'],
   [{ food_name: null, note: 'Note<img>' }, 'Note<img>'],

@@ -4,9 +4,9 @@ A self-hosted PWA for tracking daily macronutrients and calories. Meal logging, 
 
 Your food. Your targets. Your data.
 
-Live at **https://fareloch.app** (legacy alias: https://macros.stephens.page)
+[Open Fareloch](https://fareloch.app/) · [Explore the app and try the agent demo](https://fareloch.app/about/) · [Install the Fareloch skill](#fareloch-skill-and-agent-api)
 
-See [FARELOCH-NAME.md](./FARELOCH-NAME.md) for the rename decision record.
+The legacy address [macros.stephens.page](https://macros.stephens.page) still works. See [FARELOCH-NAME.md](./FARELOCH-NAME.md) for the rename decision record.
 
 ## Features
 
@@ -15,6 +15,7 @@ See [FARELOCH-NAME.md](./FARELOCH-NAME.md) for the rename decision record.
 - **Food search** — answers as you type from Fareloch's own food pack, then online from Open Food Facts, USDA FoodData Central and FatSecret when needed
 - **Foods on this phone** — download the food pack in Settings to search and scan without a signal
 - **Barcode scanner** — scan packaged foods using device camera
+- **Photo logging** — take or select a food photo, correct estimated portions and nutrition, then add reviewed foods together. Requires a verified account and a configured server. See [photo logging](docs/photo-logging.md) and [administrator setup](DEPLOYMENT.md#photo-logging-and-administration).
 - **Honest gaps** — a number nobody knows is shown as not known, never as 0
 - **Custom foods** — create your own foods with manual macro entry, auto-calculated calories
 - **Recipes** — build from ingredients or enter macros manually, custom serving units
@@ -22,9 +23,26 @@ See [FARELOCH-NAME.md](./FARELOCH-NAME.md) for the rename decision record.
 - **Copy previous day** — one-tap meal duplication for repetitive diets
 - **Tap to edit, swipe to delete** — touch-friendly meal management
 - **CSV export** — download meal logs and weight data
+- **Agent access** — ask your AI agent to check remaining macros, log a saved recipe or review trends using a personal API token
 - **Dark mode** — automatic via `prefers-color-scheme`
 - **Email/password auth** — with email verification and password reset
 - **PWA** — installable, service worker for fast loading, TWA-ready for Google Play
+
+## Fareloch skill and agent API
+
+Install the [Fareloch skill](skills/fareloch/SKILL.md) in your project with Node.js 22 or newer and choose your agent when prompted.
+
+```sh
+npx skills add JacobStephens2/fareloch --skill fareloch
+```
+
+For an existing installation, run `npx skills update fareloch` to pick up support for `FARELOCH_API_TOKEN`.
+
+1. Sign in and open **Settings → API tokens → Manage API tokens**. Give each agent a separate name and expiration. Read-only includes your profile, health data and exports. Choose read/write to allow changes, including deletions.
+2. Confirm your password. Store the one-time secret as `FARELOCH_API_TOKEN` in the agent's secret store. The skill uses the older `FARELOCH_TOKEN` only if `FARELOCH_API_TOKEN` is unset or empty. Keep the token out of prompts and source files. For self-hosting, set `FARELOCH_API_BASE` to your trusted HTTPS origin followed by `/api`.
+3. Ask “How much protein do I have left today?” With write access, try “Log one serving of my saved salmon bowl for lunch.” Check last use or revoke access in Settings.
+
+Agents can also use HTTP directly. See the [agent guide](https://fareloch.app/agents.md), [OpenAPI 3.1 contract](https://fareloch.app/api/openapi.json) and [app and API coverage](docs/api-coverage.md). Each deployment serves the guide at `/agents.md` and the contract at `/api/openapi.json`. Agents send an HTTP Bearer token and can use an `Idempotency-Key` to safely retry changes for 24 hours. See the [delegation decision](docs/adr/0003-delegated-account-access.md) for the account security boundary.
 
 ## Tech Stack
 
@@ -87,17 +105,19 @@ Environment variables for the server (set in systemd service or `.env`):
 | `USDA_API_KEY` | USDA FoodData Central API key |
 | `FATSECRET_CLIENT_ID` | FatSecret Platform API client ID |
 | `FATSECRET_CLIENT_SECRET` | FatSecret Platform API client secret |
+| `OPENAI_API_KEY` | Server-only key for photo analysis. Omit it to keep analysis off. |
+| `PHOTO_MODEL` | Defaults to `gpt-5.4-mini`. [Model selection and rate assumptions](docs/photo-model-research.md) |
+| `PHOTO_ADMIN_EMAIL` | Verified administrator account and recipient for usage alerts. Set this to your own address when self-hosting. |
+| `PHOTO_ADMIN_ORIGIN` | HTTPS origin of the separate admin build. Defaults to `https://admin.fareloch.app`. |
 
 ## Deploy
 
-```bash
-# Frontend (DocumentRoot is this repo's dist/)
-npm run build
+See the [production deployment guide](DEPLOYMENT.md#deploy-steps) for the automated release, separate admin site, service configuration and verification.
 
-# Server
-cd server
-npx tsc
-sudo systemctl restart macros-api
+```bash
+# Manual build and restart on the production host
+./deploy.sh
+./deploy-server.sh
 ```
 
 ## Food data
@@ -110,7 +130,7 @@ sudo systemctl restart macros-api
 
 The food pack (`/foods-pack/`) is a database derived from Open Food Facts and is
 offered under the Open Database Licence. It is not in this repository. See
-[ADR 0003](./docs/adr/0003-on-device-food-pack.md) for how the app uses it and
+[ADR 0006](./docs/adr/0006-on-device-food-pack.md) for how the app uses it and
 [DEPLOYMENT.md](./DEPLOYMENT.md#food-pack) for how it is published.
 
 ## License

@@ -12,7 +12,7 @@ them to refresh, or add `--from 5` to redo only the merge. The USDA file names, 
 - `--labels`: nutrition labels read from photos (made by `scripts/food-labels`). Optional, and may be repeated.
   Without it the build works, but nothing is marked as checked against a label.
 - `--exclude`: barcodes, one a line, whose photo readings must not be used, because they are kept for scoring.
-- `--held-out-labels`: readings of those barcodes, for a separate file that is only scored and never shipped.
+- `--held-out-labels`: readings of those barcodes, merged into a second file under the same rules. That file ships, and is scored once.
 
 ## Steps
 1. `1-openfoodfacts.mjs`: US products from the Open Food Facts export.

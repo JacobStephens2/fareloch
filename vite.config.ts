@@ -3,6 +3,11 @@ import { VitePWA } from 'vite-plugin-pwa';
 import { readFileSync } from 'node:fs';
 
 export default defineConfig(({ mode }) => ({
+  build: {
+    rollupOptions: {
+      input: mode === 'android' ? 'index.html' : ['index.html', 'about/index.html'],
+    },
+  },
   plugins: [
     VitePWA({
       disable: mode === 'android',
@@ -40,18 +45,9 @@ export default defineConfig(({ mode }) => ({
         // The Food pack keeps its own files. It is far too big to precache, and a missing file must stay a 404.
         globIgnores: ['foods-pack/**'],
         navigateFallback: '/index.html',
-        navigateFallbackDenylist: [/^\/foods-pack\//],
-        runtimeCaching: [
-          {
-            urlPattern: ({ url }) => url.pathname.startsWith('/api/') &&
-              !['/api/auth/me', '/api/foods/entered', '/api/recipes'].includes(url.pathname),
-            handler: 'NetworkFirst',
-            options: {
-              cacheName: 'api-cache',
-              expiration: { maxEntries: 50, maxAgeSeconds: 300 },
-            },
-          },
-        ],
+        navigateFallbackDenylist: [/^\/foods-pack\//, /^\/api\//, /^\/(?:agents\.md|llms\.txt)(?:\?|$)/, /^\/about(?:\/|\?|$)/],
+        // No runtime caching for /api/: every API read carries the caller's login, and
+        // a shared cache would serve one account's data to the next.
       },
     }),
     {

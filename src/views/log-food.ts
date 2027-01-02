@@ -3,6 +3,8 @@ import { toLocalDateStr } from '../state';
 import type { MealType } from '../types';
 import { foodSourcesLegend } from './food-sources';
 import { mountLogFood } from './log-food-session';
+import { cameraButton } from './photo-log';
+import { isGuestMode } from '../local-db';
 
 export function logFoodView() {
   const params = getQueryParams();
@@ -25,6 +27,7 @@ export function logFoodView() {
 
         <div class="search-bar">
           <input type="search" id="food-search" placeholder="Search foods..." autocomplete="off" />
+          ${isGuestMode() ? '' : cameraButton('Log from photo')}
           <button id="scan-btn" class="btn-icon btn-scan" title="Scan barcode">
             <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
               <path d="M3 7V5a2 2 0 012-2h2M17 3h2a2 2 0 012 2v2M21 17v2a2 2 0 01-2 2h-2M7 21H5a2 2 0 01-2-2v-2"/>

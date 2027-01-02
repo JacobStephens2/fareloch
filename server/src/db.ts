@@ -1,4 +1,5 @@
 import Database from 'better-sqlite3';
+import { photoSchema } from './photo-schema.js';
 import path from 'path';
 import { fileURLToPath } from 'url';
 
@@ -58,6 +59,28 @@ function initSchema() {
       workout_target_fat_g INTEGER DEFAULT 80,
       created_at TEXT DEFAULT (datetime('now'))
     );
+
+    CREATE TABLE IF NOT EXISTS api_tokens (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+      name TEXT NOT NULL,
+      digest TEXT NOT NULL UNIQUE,
+      access TEXT NOT NULL CHECK(access IN ('read', 'write')),
+      created_at TEXT NOT NULL,
+      expires_at TEXT NOT NULL,
+      last_used_at TEXT
+    );
+    CREATE INDEX IF NOT EXISTS idx_api_tokens_user ON api_tokens(user_id);
+
+    CREATE TABLE IF NOT EXISTS api_write_results (
+      token_id INTEGER NOT NULL REFERENCES api_tokens(id) ON DELETE CASCADE,
+      request_key TEXT NOT NULL,
+      fingerprint TEXT NOT NULL,
+      result TEXT NOT NULL,
+      expires_at INTEGER NOT NULL,
+      PRIMARY KEY (token_id, request_key)
+    );
+    CREATE INDEX IF NOT EXISTS idx_api_results_expiry ON api_write_results(expires_at);
 
     CREATE TABLE IF NOT EXISTS workout_days (
       user_id INTEGER NOT NULL REFERENCES users(id),
@@ -152,6 +175,7 @@ function initSchema() {
     );
 
     ${weightLogsSchema}
+    ${photoSchema}
 
     CREATE INDEX IF NOT EXISTS idx_meal_logs_user_date ON meal_logs(user_id, date);
     CREATE INDEX IF NOT EXISTS idx_weight_logs_user_date ON weight_logs(user_id, date);

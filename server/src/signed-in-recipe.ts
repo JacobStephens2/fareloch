@@ -1,5 +1,5 @@
 import type Database from 'better-sqlite3';
-import { findVisibleFoodId, foodVisibleToCaller, hasUnknownMacros, notKnownColumns, type SavedNumbers } from './food-storage.js';
+import { findVisibleFoodId, foodVisibleToCaller, notKnownColumns, unknownMacros, type SavedNumbers } from './food-storage.js';
 import { recipePerServing, roundMacros, type Macros, type RecipeRow } from './nutrition.js';
 
 type RecipeId = string | number | bigint;
@@ -69,19 +69,19 @@ function perServingNutrition(db: Database.Database, userId: number, recipe: Stor
   const ingredients = rows.map(({ servings, ...food }) => ({ food, servings }));
   return {
     nutritionIngredientCount: ingredients.length,
-    ingredientsNotKnown: ingredients.some(({ food }) => hasUnknownMacros(food)),
+    notKnown: [...new Set(ingredients.flatMap(({ food }) => unknownMacros(food)))],
     perServing: recipePerServing(recipe, ingredients),
   };
 }
 
 function recipeSummary(db: Database.Database, userId: number, recipe: StoredRecipe) {
-  const { nutritionIngredientCount, ingredientsNotKnown, perServing } = perServingNutrition(db, userId, recipe);
+  const { nutritionIngredientCount, notKnown, perServing } = perServingNutrition(db, userId, recipe);
   return {
     ...recipe,
     ingredientCount: nutritionIngredientCount,
     perServing: roundMacros(perServing, 'display'),
     // Sent only when true, so its absence means the same from an older server.
-    ...(ingredientsNotKnown ? { ingredientsNotKnown } : {}),
+    ...(notKnown.length ? { ingredientsNotKnown: true } : {}),
   };
 }
 
@@ -129,16 +129,16 @@ export function resolveRecipeForMeal(
   db: Database.Database,
   userId: number,
   recipeId: RecipeId | null | undefined,
-): { recipeId: number | null; perServing: Macros | null } {
-  if (!recipeId) return { recipeId: null, perServing: null };
+): { recipeId: number | null; perServing: Macros | null; notKnown: (keyof Macros)[] } {
+  if (!recipeId) return { recipeId: null, perServing: null, notKnown: [] };
 
   // Look up the supplied value as-is before the numeric link fallback.
   const recipe = findOwnedRecipe(db, userId, recipeId);
   if (recipe) {
-    const { perServing } = perServingNutrition(db, userId, recipe);
-    return { recipeId: Number(recipeId), perServing };
+    const { perServing, notKnown } = perServingNutrition(db, userId, recipe);
+    return { recipeId: Number(recipeId), perServing, notKnown };
   }
-  return { recipeId: recipeIdForMealLink(db, userId, recipeId), perServing: null };
+  return { recipeId: recipeIdForMealLink(db, userId, recipeId), perServing: null, notKnown: [] };
 }
 
 function insertRecipe(db: Database.Database, recipe: RecipeValues) {

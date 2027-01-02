@@ -24,6 +24,15 @@ import {
 export { API_BASE, getToken, setToken } from './api-request';
 export { recipes } from './recipe-api';
 
+// Earlier PWA workers stored signed-in API reads in this shared cache.
+async function clearApiResponseCache() {
+  try {
+    await globalThis.caches?.delete('api-cache');
+  } catch {
+    // CacheStorage can be unavailable or blocked; logout still completes.
+  }
+}
+
 // Auth
 export const auth = {
   register: async (email: string, password: string, firstName: string) => {
@@ -46,7 +55,9 @@ export const auth = {
     return res;
   },
 
-  me: () => (isGuestMode() ? localAuth.me() : request<{ user: User }>('/auth/me', { cache: 'no-store' })),
+  me: (canRedirectToLogin?: () => boolean) => isGuestMode()
+    ? localAuth.me()
+    : request<{ user: User }>('/auth/me', { cache: 'no-store' }, canRedirectToLogin),
 
   updateProfile: (data: Partial<User>) =>
     isGuestMode()
@@ -68,6 +79,7 @@ export const auth = {
       return await request<{ success: boolean }>('/auth/logout', { method: 'POST' });
     } finally {
       setToken(null);
+      await clearApiResponseCache();
     }
   },
 

@@ -66,7 +66,8 @@ async function init() {
     setState({ user, loading: false });
   } else {
     try {
-      const { user } = await auth.me();
+      // Let the router protect private pages without losing public email links on a 401.
+      const { user } = await auth.me(() => false);
       setState({ user, loading: false });
     } catch {
       setState({ user: null, loading: false });

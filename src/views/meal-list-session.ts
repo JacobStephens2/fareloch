@@ -1,7 +1,9 @@
 import { meals } from '../api';
+import { cameraButton } from './photo-log';
 import { createMountedLifetime } from '../mounted-lifetime';
+import { parseSavedTime } from '../saved-time';
 import type { MealLog, MealType } from '../types';
-import { mealPulseStatus } from '../../server/src/nutrition';
+import { mealPulseStatus, mealTargets, totalMacros } from '../../server/src/nutrition';
 
 const MEAL_ORDER: MealType[] = ['breakfast', 'lunch', 'dinner', 'snack'];
 const MEAL_LABELS: Record<MealType, string> = {
@@ -11,13 +13,14 @@ const MEAL_LABELS: Record<MealType, string> = {
 // Local effects end permanently with this list. Accepted deletes still notify
 // the captured Dashboard date session, which owns refresh eligibility and timing.
 export function mountMealListSession(container: HTMLElement, {
-  meals: mealList, date, targets, parentIsCurrent, onAddFood, onEdit, onDeleted,
+  meals: mealList, date, targets, parentIsCurrent, onAddFood, onPhoto, onEdit, onDeleted,
 }: {
   meals: readonly MealLog[];
   date: string;
   targets: { cal: number; carbs: number; protein: number; fat: number };
   parentIsCurrent: () => boolean;
   onAddFood: (type: MealType, date: string) => void;
+  onPhoto?: (type: MealType) => void;
   onEdit: (meal: MealLog) => void;
   onDeleted: () => void;
 }): () => void {
@@ -34,25 +37,13 @@ export function mountMealListSession(container: HTMLElement, {
   let html = '';
   for (const type of MEAL_ORDER) {
     const items = grouped[type];
-    const subtotals = items.reduce(
-      (acc, m) => ({
-        cal: acc.cal + m.calories,
-        c: acc.c + m.carbs_g,
-        p: acc.p + m.protein_g,
-        f: acc.f + m.fat_g,
-      }),
-      { cal: 0, c: 0, p: 0, f: 0 }
-    );
-
-    // Per-meal target: daily / 4 (equal split)
-    const mealTargetCal = targets.cal / 4;
-    const mealTargetC = Math.round(targets.carbs / 4);
-    const mealTargetP = targets.protein / 4;
-    const mealTargetF = Math.round(targets.fat / 4);
-    const mealStatus = mealPulseStatus(
-      { calories: subtotals.cal, carbsG: subtotals.c, proteinG: subtotals.p, fatG: subtotals.f },
-      { calories: mealTargetCal, carbsG: mealTargetC, proteinG: mealTargetP, fatG: mealTargetF },
-    );
+    const totals = totalMacros(items);
+    const subtotals = { cal: totals.calories, c: totals.carbsG, p: totals.proteinG, f: totals.fatG };
+    const goal = mealTargets({
+      calories: targets.cal, carbsG: targets.carbs, proteinG: targets.protein, fatG: targets.fat,
+    });
+    const { calories: mealTargetCal, carbsG: mealTargetC, proteinG: mealTargetP, fatG: mealTargetF } = goal;
+    const mealStatus = mealPulseStatus(totals, goal);
 
     html += `
       <div class="meal-section ${mealStatus}">
@@ -75,7 +66,7 @@ export function mountMealListSession(container: HTMLElement, {
         const name = item.food_name || item.recipe_name || item.note || 'Quick entry';
         const displayServings = item.unit_scale ? item.servings / item.unit_scale : item.servings;
         const servingsLabel = displayServings !== 1 ? `${parseFloat(displayServings.toFixed(2))}x ` : '';
-        const timeStr = item.created_at ? new Date(item.created_at + 'Z').toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' }) : '';
+        const timeStr = parseSavedTime(item.created_at)?.toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' }) ?? '';
         mealItemText.set(item.id, { name: `${servingsLabel}${name}`, brand: item.food_brand });
         html += `
           <div class="meal-item-wrapper" data-id="${item.id}">
@@ -100,7 +91,10 @@ export function mountMealListSession(container: HTMLElement, {
 
     html += `
         </div>
-        <button class="btn btn-add-meal" data-meal-type="${type}" data-date="${date}">+ Add Food</button>
+        <div class="meal-actions">
+          <button class="btn btn-add-meal" data-meal-type="${type}" data-date="${date}">+ Add Food</button>
+          ${onPhoto ? cameraButton('Log ' + MEAL_LABELS[type] + ' from photo') : ''}
+        </div>
       </div>
     `;
   }
@@ -120,6 +114,11 @@ export function mountMealListSession(container: HTMLElement, {
     return lifetime.isLive();
   };
   const options = { signal: lifetime.signal };
+  container.querySelectorAll('.photo-button').forEach((button, index) => {
+    button.addEventListener('click', () => {
+      if (isLive()) onPhoto?.(MEAL_ORDER[index]);
+    }, options);
+  });
 
   container.querySelectorAll<HTMLButtonElement>('.btn-add-meal').forEach((button, index) => {
     const type = MEAL_ORDER[index];

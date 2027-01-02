@@ -1,6 +1,6 @@
 import type Database from 'better-sqlite3';
 import { acceptedFoodId, foodVisibleToCaller } from './food-storage.js';
-import { macrosOf, roundMacros, scaleMacros, type MacroRow, type Macros } from './nutrition.js';
+import { caloriesFromMacros, loggedUnitMacros, macrosOf, roundMacros, scaleMacros, type MacroRow, type Macros } from './nutrition.js';
 import { recipeIdForMealLink, resolveRecipeForMeal } from './signed-in-recipe.js';
 
 type MealMacrosInput = { [Field in keyof Macros]?: Macros[Field] | null };
@@ -205,7 +205,10 @@ export function quickAddMeal(db: Database.Database, userId: number, input: Quick
       food_id: null,
       recipe_id: null,
       servings: 1,
-      ...macroColumns(manualMacros(input)),
+      ...macroColumns(manualMacros({
+        ...input,
+        calories: input.calories ?? caloriesFromMacros(input.carbsG ?? 0, input.proteinG ?? 0, input.fatG ?? 0),
+      })),
       note: name || null,
     });
     return requireMeal(db.prepare<[number, number | bigint], StoredMeal>(`
@@ -216,10 +219,16 @@ export function quickAddMeal(db: Database.Database, userId: number, input: Quick
 
 export function editMeal(db: Database.Database, userId: number, id: string, input: MealEditInput): JoinedMeal | null {
   return db.transaction(() => {
-    const existing = db.prepare('SELECT id FROM meal_logs WHERE id = ? AND user_id = ?').get(id, userId);
+    const existing = db.prepare<[string, number], StoredMeal>('SELECT * FROM meal_logs WHERE id = ? AND user_id = ?').get(id, userId);
     if (!existing) return null;
 
-    const { servings, mealType, calories, carbsG, proteinG, fatG, note } = input;
+    const { servings, mealType, note } = input;
+    // The UI sends explicit macros. A quantity-only API edit uses that same
+    // saved snapshot, even when a linked recipe has since changed.
+    const { calories, carbsG, proteinG, fatG } = servings != null && (existing.food_id || existing.recipe_id)
+      && input.calories == null && input.carbsG == null && input.proteinG == null && input.fatG == null
+      ? roundMacros(scaleMacros(loggedUnitMacros(existing), servings / (existing.unit_scale || 1)), 'stored')
+      : input;
     db.prepare(`
       UPDATE meal_logs SET
         servings = COALESCE(?, servings),

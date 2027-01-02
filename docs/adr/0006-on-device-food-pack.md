@@ -1,4 +1,4 @@
-# 0003 - Foods come first from an optional pack on the device
+# 0006 - Foods come first from an optional pack on the device
 
 Status: accepted (2026-12-31)
 

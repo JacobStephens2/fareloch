@@ -1,6 +1,6 @@
 import type Database from 'better-sqlite3';
 import type { ExternalBarcodeCandidate, ExternalFoodCandidate } from './external-food-lookup.js';
-import { isFalseZero, isZeroFood, scaleFacts, servingGrams, settlePer100, type NutritionFacts } from './nutrition.js';
+import { caloriesFromMacros, isFalseZero, isZeroFood, scaleFacts, servingGrams, settlePer100, type Macros, type NutritionFacts } from './nutrition.js';
 
 type FoodOwner = number | null;
 type FoodId = string | number | bigint;
@@ -25,7 +25,7 @@ interface ExternalFoodInput extends FoodInput {
   measures?: ExternalFoodCandidate['measures'] | null;
 }
 
-interface StoredFood {
+export interface StoredFood {
   id: number;
   user_id: FoodOwner;
   name: string;
@@ -160,9 +160,12 @@ function readSavedFood(db: Database.Database, userId: number, id: FoodId) {
 }
 
 export function createCustomFood(db: Database.Database, userId: number, input: FoodInput & { name: string }) {
+  const { carbsG, proteinG, fatG } = input;
+  // Grams give the calories when they are left out, unless the caller says a gram figure is not known.
+  const calories = input.calories ?? ([carbsG, proteinG, fatG].includes(null) ? null : caloriesFromMacros(carbsG ?? 0, proteinG ?? 0, fatG ?? 0));
   return db.transaction(() => {
     const id = insertFood(db, {
-      ...foodValuesWithDefaults(input),
+      ...foodValuesWithDefaults({ ...input, calories }),
       user_id: userId,
       name: input.name,
       source: 'manual',
@@ -255,8 +258,10 @@ export function notKnownColumns(food: SavedNumbers): string | null {
 }
 
 // Fibre and sugar are not part of a meal's macros.
-export function hasUnknownMacros(food: SavedNumbers): boolean {
-  return Boolean(notKnownColumns(food)?.split(',').some(column => ['calories', 'carbs_g', 'protein_g', 'fat_g'].includes(column)));
+export function unknownMacros(food: SavedNumbers): (keyof Macros)[] {
+  const unknown = notKnownColumns(food)?.split(',') ?? [];
+  return (['calories', 'carbs_g', 'protein_g', 'fat_g'] as const)
+    .filter(column => unknown.includes(column)).map(column => nutritionColumns[column]);
 }
 
 function looksImpossible(food: StoredFood): boolean {
@@ -362,20 +367,30 @@ export function findBarcodeFood(db: Database.Database, owner: FoodOwner, barcode
   `).get(barcode, owner);
 }
 
-// Stores one barcode answer that has numbers, correcting the row this barcode already has if it needs it.
-export function cacheBarcodeFood(
-  db: Database.Database,
-  owner: FoodOwner,
-  candidate: ExternalBarcodeCandidate,
-): StoredFood {
-  const { barcode, calories, carbs_g, protein_g, fat_g, fiber_g, sugar_g, measures, ...identity } = candidate;
-  const fetched = {
+function barcodeValues(candidate: ExternalBarcodeCandidate) {
+  const { barcode: _barcode, calories, carbs_g, protein_g, fat_g, fiber_g, sugar_g, measures, ...identity } = candidate;
+  return {
     ...identity,
     ...nutritionValues({
       calories, carbsG: carbs_g, proteinG: protein_g, fatG: fat_g, fiberG: fiber_g, sugarG: sugar_g,
     }),
     measures: measures ? JSON.stringify(measures) : null,
   };
+}
+
+// A barcode answer in a saved row's shape, for a caller who may not save it.
+export function previewBarcodeFood(candidate: ExternalBarcodeCandidate) {
+  return { ...barcodeValues(candidate), barcode: candidate.barcode };
+}
+
+// Stores one barcode answer that has numbers, correcting the row this barcode already has if it needs it.
+export function cacheBarcodeFood(
+  db: Database.Database,
+  owner: FoodOwner,
+  candidate: ExternalBarcodeCandidate,
+): StoredFood {
+  const { barcode } = candidate;
+  const fetched = barcodeValues(candidate);
   return db.transaction(() => {
     const food = findBarcodeFood(db, owner, barcode);
     if (food) return barcodeFoodState(db, food) === 'usable' ? food : correctFood(db, food, fetched);
@@ -395,6 +410,12 @@ export function foodVisibleToCaller(alias: 'f' | '' = ''): string {
 
 function parseFoodId(foodId: unknown): number | null {
   return foodId == null || foodId === '' ? null : Number(foodId);
+}
+
+export function getVisibleFood(db: Database.Database, userId: number, id: number) {
+  return db.prepare<[number, number], StoredFood>(
+    `SELECT * FROM foods WHERE id = ? AND ${foodVisibleToCaller()}`
+  ).get(id, userId);
 }
 
 function isFoodVisible(db: Database.Database, id: number, userId: number): boolean {

@@ -21,3 +21,4 @@ release-artifacts/
 # The food pack is published on its own (DEPLOYMENT.md), never committed
 /foods-pack/
 /public/foods-pack/
+/dist-admin/

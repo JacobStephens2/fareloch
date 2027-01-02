@@ -46,6 +46,9 @@ jobs:
       - name: Test dashboard summary
         run: npm run test:dashboard-summary
 
+      - name: Test photo logging and usage controls
+        run: npm run test:photo
+
       - name: Test recipe list layout and controls
         run: npm run test:recipe-list-ui
 
@@ -55,8 +58,14 @@ jobs:
       - name: Test Android upgrade
         run: npm run test:android-upgrade
 
+      - name: Test PWA account isolation
+        run: npm run test:pwa-account-cache
+
       - name: Build frontend
         run: npm run build
+
+      - name: Build photo administration site
+        run: npm run build:admin
 
       - name: Build server
         run: npm --prefix server run build

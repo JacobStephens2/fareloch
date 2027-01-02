@@ -14,7 +14,7 @@ it('builds web PWA and native assets without the test runner installed', async (
 
   try {
     const configs = (await readdir(root)).filter(name => /^tsconfig.*\.json$/.test(name));
-    for (const path of ['src', 'server/src', 'public', 'android', 'capacitor.config.ts', 'package.json', 'vite.config.ts', 'index.html', ...configs]) {
+    for (const path of ['src', 'server/src', 'public', 'about', 'android', 'capacitor.config.ts', 'package.json', 'vite.config.ts', 'index.html', ...configs]) {
       await cp(join(root, path), join(stage, path), { recursive: true });
     }
 
@@ -58,10 +58,12 @@ it('builds web PWA and native assets without the test runner installed', async (
       }),
     });
     const caches = (path: string) => matchesApiCache.some(match => match({ url: new URL(path, 'https://fareloch.test') }));
-    expect(caches('/api/foods/recent')).toBe(true);
-    expect(caches('/api/auth/me')).toBe(false);
-    expect(caches('/api/foods/entered')).toBe(false);
-    expect(caches('/api/recipes')).toBe(false);
+    for (const path of [
+      '/api/foods/barcode/012345678905', '/api/foods/recent', '/api/foods/search?q=oats',
+      '/api/meals/2026-11-04', '/api/auth/me', '/api/tokens', '/api/dashboard/2026-11-26', '/api/phase-presets',
+    ]) {
+      expect(caches(path), path).toBe(false);
+    }
     // The Food pack is neither precached, cached as API data, nor answered with the app's page.
     expect(caches('/foods-pack/manifest.json')).toBe(false);
     expect(precached).toContain('index.html');

@@ -2,7 +2,7 @@
   "license": "MIT",
   "name": "fareloch",
   "private": true,
-  "version": "1.6.0",
+  "version": "1.7.0",
   "type": "module",
   "engines": {
     "node": ">=22"
@@ -14,12 +14,15 @@
     "test:recipe-list-ui": "node scripts/test-recipe-list-ui.mjs",
     "test:weight-ui": "node scripts/test-weight-ui.mjs",
     "test:android-upgrade": "node scripts/test-android-upgrade.mjs",
+    "test:pwa-account-cache": "node scripts/test-pwa-account-cache.mjs",
     "test:server-start": "node scripts/test-server-start.mjs",
     "typecheck": "tsc --noEmit",
     "build": "tsc -p tsconfig.build.json && vite build",
     "build:android": "VITE_API_BASE=https://fareloch.app/api npm run build -- --mode android && npx cap sync android",
     "generate:icons": "node scripts/generate-icons.mjs",
-    "preview": "vite preview"
+    "preview": "vite preview",
+    "build:admin": "vite build src/admin --outDir ../../dist-admin --emptyOutDir",
+    "test:photo": "node scripts/test-photo-logging.mjs"
   },
   "dependencies": {
     "@capacitor/android": "^8.3.1",

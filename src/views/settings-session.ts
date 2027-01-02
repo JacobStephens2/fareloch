@@ -1,3 +1,4 @@
+import { mountTokenSettings } from './token-settings';
 import { auth, API_BASE, getToken } from '../api';
 import { state, setState } from '../state';
 import type { User } from '../types';
@@ -22,6 +23,7 @@ export function mountSettingsSession(root: HTMLElement, guest: boolean): () => v
   const logoutButton = root.querySelector<HTMLButtonElement>('#logout-btn')!;
   const lifetime = createMountedLifetime(root, {
     ownedNodes: [
+      ...root.querySelectorAll('#api-tokens, #api-tokens *'),
       ...forms,
       ...forms.flatMap(form => [...form.querySelectorAll('input, button, #profile-msg, #targets-msg, #workout-targets-msg, #pw-msg')]),
       ...root.querySelectorAll('#phase-presets, #phase-presets button, #phase-presets-msg'),
@@ -48,6 +50,8 @@ export function mountSettingsSession(root: HTMLElement, guest: boolean): () => v
       if (isLive() && root.contains(element)) handler(event);
     }, { signal: lifetime.signal });
   }
+
+  if (!guest) mountTokenSettings(root, lifetime);
 
   for (const button of themeButtons) {
     on(button, 'click', () => {

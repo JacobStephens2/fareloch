@@ -68,6 +68,35 @@ it('preserves the auth redirect while optional-auth errors stay on the current p
   expect(window.location.hash).toBe('#/log');
 });
 
+it.each([
+  { outcome: 'accepted', status: 200, body: { success: true } },
+  { outcome: 'failed', status: 500, body: { error: 'Logout failed' } },
+])('$outcome signed-in logout clears the API response cache and keeps the offline app shell', async ({ status, body }) => {
+  const cacheNames = new Set(['workbox-precache-v2-https://fareloch.test/', 'api-cache']);
+  vi.stubGlobal('caches', { delete: async (name: string) => cacheNames.delete(name) });
+  vi.stubGlobal('fetch', vi.fn().mockResolvedValue(new Response(JSON.stringify(body), { status })));
+  const { auth, setToken } = await import('./api');
+  setToken('test-token');
+
+  const logout = expect(auth.logout());
+  await (status === 200 ? logout.resolves.toEqual(body) : logout.rejects.toThrow('Logout failed'));
+
+  expect([...cacheNames]).toEqual(['workbox-precache-v2-https://fareloch.test/']);
+});
+
+it.each([
+  { cacheStorage: 'unavailable', caches: undefined },
+  { cacheStorage: 'blocked', caches: { delete: async () => { throw new DOMException('Blocked', 'SecurityError'); } } },
+])('signed-in logout still succeeds where CacheStorage is $cacheStorage', async ({ caches }) => {
+  vi.stubGlobal('caches', caches);
+  vi.stubGlobal('fetch', vi.fn().mockResolvedValue(new Response(JSON.stringify({ success: true }))));
+  const { auth, getToken, setToken } = await import('./api');
+  setToken('test-token');
+
+  await expect(auth.logout()).resolves.toEqual({ success: true });
+  expect(getToken()).toBeNull();
+});
+
 it('sends native login to Fareloch when the build has no API override', async () => {
   vi.stubEnv('VITE_API_BASE', '');
   vi.stubGlobal('androidBridge', {});

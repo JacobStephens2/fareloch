@@ -10,14 +10,14 @@ Fareloch runs on a single Ubuntu server with Apache serving the static frontend 
 ```
 Browser
   │
-  ├─ Static files (HTML/CSS/JS/icons) ──► Apache ──► /var/www/macros.stephens.page/dist/
+  ├─ Static files (HTML/CSS/JS/icons) ──► Apache ──► /var/www/fareloch.app/dist/
   │
   ├─ /foods-pack/* (optional) ──► Apache (Alias) ──► /var/www/fareloch-foods-pack/
   │
   └─ /api/* requests ──► Apache (ProxyPass) ──► Node.js on port 3457
 ```
 
-- **Frontend**: Vite builds static assets into `dist/`. Apache DocumentRoot points at that directory. The app uses hash-based routing (`#/login`, `#/recipes`, etc.), so Apache always serves `index.html` — no server-side routing needed.
+- Vite builds the frontend into `dist/`, the Apache document root. The app uses hash routes such as `#/login` and `#/recipes` from `index.html`. The public marketing page at `/about/` has its own `about/index.html` entry point in the web build.
 - **Backend**: Express server compiled from TypeScript, managed by systemd, listening on `localhost:3457`. Apache proxies any request starting with `/api` to this backend.
 - **Database**: SQLite file under the server `data/` directory. Schema auto-creates on first run and auto-migrates on restart.
 - **SSL**: Let's Encrypt certificates via Certbot, auto-renewed (`fareloch.app` primary; `macros.stephens.page` retained for the redirect vhost).
@@ -35,9 +35,9 @@ Redirects HTTP → HTTPS; canonicalizes `www` → apex.
 <VirtualHost *:443>
     ServerName fareloch.app
     ServerAlias www.fareloch.app
-    DocumentRoot /var/www/macros.stephens.page/dist
+    DocumentRoot /var/www/fareloch.app/dist
 
-    <Directory /var/www/macros.stephens.page/dist>
+    <Directory /var/www/fareloch.app/dist>
         Options -Indexes +FollowSymLinks
         AllowOverride All
         Require all granted
@@ -72,7 +72,7 @@ After=network.target
 [Service]
 Type=simple
 User=jacob
-WorkingDirectory=/var/www/macros.stephens.page/server
+WorkingDirectory=/var/www/fareloch.app/server
 ExecStart=/usr/bin/node dist/index.js
 Restart=on-failure
 RestartSec=5
@@ -89,10 +89,10 @@ WantedBy=multi-user.target
 
 | What | Path |
 |---|---|
-| Source code / web root | `/var/www/macros.stephens.page/` |
-| Frontend DocumentRoot | `/var/www/macros.stephens.page/dist/` |
+| Source code / web root | `/var/www/fareloch.app/` |
+| Frontend DocumentRoot | `/var/www/fareloch.app/dist/` |
 | Food pack (optional) | `/var/www/fareloch-foods-pack/` |
-| Server working directory | `/var/www/macros.stephens.page/server/` |
+| Server working directory | `/var/www/fareloch.app/server/` |
 | Systemd service | `/etc/systemd/system/macros-api.service` |
 | Apache primary vhosts | `fareloch.app.conf`, `fareloch.app-le-ssl.conf` |
 | Apache legacy vhosts | `macros.stephens.page.conf`, `macros.stephens.page-le-ssl.conf` |
@@ -101,18 +101,32 @@ WantedBy=multi-user.target
 
 ## Deploy Steps
 
+A push to `main` runs the [Deploy workflow](.github/workflows/deploy.yml). On the host, `site-deploy fareloch` reads the Fareloch section of `/etc/site-deploy/sites.toml`, fast-forwards the production checkout, installs both lockfiles, builds the web, admin and server outputs, restarts `macros-api` and checks `/api/health`. The registry source is `ansible/files/site-deploy/sites.toml` in `stephens-page-infra`. Keep the installed entry in sync when the required commands change.
+
+Before a release, record the current revision and save a SQLite online backup of `server/data/macros.db`, the deployed outputs, encrypted settings and host configuration outside the document roots. Use a revert on main to roll back application code. Leave the additive photo tables intact to preserve usage history and subsequent writes.
+
 ### Frontend
 
 ```bash
-cd /var/www/macros.stephens.page
+cd /var/www/fareloch.app
+npm ci
 npm run build
+npm run build:admin
 ```
+
+The web build's PWA worker precaches static assets. It never stores or serves
+`/api/` responses because they can carry account data. Signed-in logout deletes
+the `api-cache` that earlier workers filled. Run `npm run test:pwa-account-cache`
+with Chrome installed to check that a built worker cannot serve one account's API
+response to another. Set `CHROME_BIN` to use a specific Chrome or Chromium
+executable.
 
 ### Backend
 
 ```bash
-cd /var/www/macros.stephens.page/server
-npx tsc
+cd /var/www/fareloch.app/server
+npm ci
+npm run build
 sudo systemctl restart macros-api
 ```
 
@@ -190,7 +204,54 @@ curl -sI -X OPTIONS -H 'Origin: https://localhost' -H 'Access-Control-Request-Me
 
 A `Range` request for any other file named in the manifest should answer `206`.
 
-### Release (version bump + Android build + GitHub release)
+## Photo logging and administration
+
+Photo logging uses the existing Express process, SQLite file and SMTP settings. The admin site has its own static build and host. Local development uses `npm run dev` and the path `/src/admin/index.html` on the Vite origin. Run `npm run test:photo` for a local Chrome test with simulated responses.
+
+1. Install the locked dependencies for both packages, including the server's native Sharp package, and build all three outputs on the deployment host.
+
+   ```bash
+   npm ci
+   npm --prefix server ci
+   npm run build
+   npm run build:admin
+   npm --prefix server run build
+   ```
+
+   Include `npm run build:admin` in the host's deploy command on subsequent releases. The web app uses `dist/` and the admin host uses `dist-admin/`. The Android bundle and web service worker exclude the admin build.
+
+2. Configure the API process with `NODE_ENV=production`, a working SMTP sender, and `PHOTO_ADMIN_EMAIL` set to the verified administrator. The Fareloch default is `jacob@stephens.page`. Self-hosters should override it before startup. `PHOTO_ADMIN_ORIGIN` defaults to `https://admin.fareloch.app` with no trailing slash. Keep `APP_URL` pointed at the consumer app for email verification. Restart the service to initialize the photo tables.
+
+3. Point the admin DNS record at the host, obtain a certificate for that name and redirect HTTP to HTTPS. Use this HTTPS virtual host alongside the existing app. Preserve the host header and proxy only the administration endpoints on this origin.
+
+   ```apache
+   <VirtualHost *:443>
+       ServerName admin.fareloch.app
+       DocumentRoot /var/www/fareloch.app/dist-admin
+       <Directory /var/www/fareloch.app/dist-admin>
+           Options -Indexes +FollowSymLinks
+           AllowOverride None
+           Require all granted
+       </Directory>
+       ProxyPreserveHost On
+       ProxyPass /api/photo-admin/ http://127.0.0.1:3457/api/photo-admin/
+       ProxyPassReverse /api/photo-admin/ http://127.0.0.1:3457/api/photo-admin/
+       SSLEngine On
+       SSLCertificateFile /etc/letsencrypt/live/admin.fareloch.app/fullchain.pem
+       SSLCertificateKeyFile /etc/letsencrypt/live/admin.fareloch.app/privkey.pem
+       Include /etc/letsencrypt/options-ssl-apache.conf
+   </VirtualHost>
+   ```
+
+4. Check `sudo apache2ctl configtest` and reload Apache. Verify the admin login, default limits and account list before enabling paid analysis. Admin sessions last eight hours in the single API process. A service restart ends those sessions. Admin sign-out leaves the app session intact.
+
+5. Add `OPENAI_API_KEY` to the API service's secret environment and restart it. Keep the key out of Vite and both client bundles. The primary site must allow JSON requests up to 2 MiB for `/api/photos/analyze`. Exclude request bodies from proxy and application logging. Removing the key and restarting disables new analysis while leaving reports and existing entries available.
+
+The default `PHOTO_MODEL` is `gpt-5.4-mini`. Rates in USD per million tokens default to `PHOTO_INPUT_RATE=0.75`, `PHOTO_CACHED_RATE=0.075` and `PHOTO_OUTPUT_RATE=4.50`. For another model, set all three rates and check its support for the request format and the [reservation assumptions](docs/photo-model-research.md). Unknown model pricing disables analysis. Changes apply to new requests. Compare estimates with provider billing, especially after pricing changes.
+
+Confirm mail delivery using a verified test account other than the administrator. One analysis incurs provider cost even when the draft is discarded. The service retries pending mail every minute. A known rejected request consumes one daily slot with zero estimated cost. A request with uncertain usage holds its reservation for that UTC month. The dashboard reports outstanding amounts separately.
+
+## Release (version bump + Android build + GitHub release)
 
 From a clean, up-to-date `main` on your workstation:
 
@@ -240,7 +301,10 @@ login loading, token preservation, and a second launch without worker registrati
 
 ```bash
 sudo systemctl status macros-api
-curl -s https://fareloch.app/api/health
+curl -fsS https://fareloch.app/api/health
+curl -fsSI https://admin.fareloch.app/
+curl -sI http://admin.fareloch.app/  # 301 to HTTPS
+curl -s -o /dev/null -w '%{http_code}\n' https://admin.fareloch.app/api/photo-admin/report  # 401 before sign-in
 curl -sI https://macros.stephens.page/ | head -5   # expect 301 → fareloch.app
 
 sudo apache2ctl configtest
