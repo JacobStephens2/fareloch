@@ -252,7 +252,7 @@ export function mountFoodSearch(root: HTMLElement, { kind, foods, pack, findEnte
       const { food } = await foods.saveExternal(external);
       if (isLive()) onSelect(food);
     } catch {
-      if (isLive()) alert('Failed to save food');
+      if (isLive()) alert(navigator.onLine ? 'Failed to save food' : 'You need a signal to add this food to your account.');
     }
   }
 
